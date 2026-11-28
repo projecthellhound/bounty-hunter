@@ -1348,27 +1348,89 @@ import atexit
 atexit.register(_stop_brain)
 
 
+def _brain_public_url(request: Request) -> str:
+    """Return the URL the browser should use to reach the Brain."""
+    host = request.url.hostname or "localhost"
+    return f"http://{host}:3220"
+
+
 @app.get("/api/brain/url")
-def get_brain_url():
+def get_brain_url(request: Request):
     _ensure_brain_running()
-    return {"url": "http://localhost:3220"}
+    return {"url": _brain_public_url(request)}
 
 
 @app.get("/api/brain/status")
-def get_brain_status():
+def get_brain_status(request: Request):
     started = _ensure_brain_running()
     is_up = _is_brain_listening(3220)
     return {
         "online": is_up,
         "started": started,
-        "url": "http://localhost:3220"
+        "url": _brain_public_url(request),
     }
 
 
 @app.post("/api/brain/start")
-def start_brain_endpoint():
+def start_brain_endpoint(request: Request):
     _ensure_brain_running()
-    return {"status": "starting", "url": "http://localhost:3220"}
+    return {"status": "starting", "url": _brain_public_url(request)}
+
+
+# ── Reverse proxy: /brain/{path} → http://localhost:3220/{path} ──────────────
+# This lets the browser reach the Next.js Brain app through the backend's
+# own port, which is the only port mapped in Docker (-p 8787:8787).
+# Without this, http://localhost:3220 is unreachable from the host browser.
+import urllib.request as _urllib_request
+import urllib.error as _urllib_error
+
+
+@app.api_route(
+    "/brain/{path:path}",
+    methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+)
+async def brain_proxy(path: str, request: Request):
+    """Reverse-proxy all /brain/* requests to the Brain on localhost:3220."""
+    _ensure_brain_running()
+    target = f"http://localhost:3220/{path}"
+    if request.query_params:
+        target += "?" + str(request.query_params)
+
+    # Stream body for POST/PUT/PATCH
+    body = await request.body()
+
+    # Forward headers (strip hop-by-hop)
+    _skip = {"host", "connection", "transfer-encoding", "te", "trailers",
+              "upgrade", "keep-alive", "proxy-authorization", "proxy-authenticate"}
+    fwd_headers = {
+        k: v for k, v in request.headers.items() if k.lower() not in _skip
+    }
+
+    try:
+        req = _urllib_request.Request(
+            target,
+            data=body or None,
+            headers=fwd_headers,
+            method=request.method,
+        )
+        with _urllib_request.urlopen(req, timeout=30) as resp:
+            content = resp.read()
+            resp_headers = dict(resp.headers)
+            # Remove hop-by-hop headers from the upstream response
+            for h in ("transfer-encoding", "connection", "keep-alive"):
+                resp_headers.pop(h, None)
+                resp_headers.pop(h.title(), None)
+            return Response(
+                content=content,
+                status_code=resp.status,
+                headers=resp_headers,
+                media_type=resp_headers.get("Content-Type"),
+            )
+    except _urllib_error.HTTPError as exc:
+        return Response(content=exc.read(), status_code=exc.code)
+    except Exception:
+        # Brain not up yet — return 502 so the frontend can show a spinner
+        return Response(status_code=502)
 
 
 # ── serve the built frontend from this same process ───────────────────────

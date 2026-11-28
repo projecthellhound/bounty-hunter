@@ -72,7 +72,7 @@ else
     SHELL_RC="$HOME/.profile"
 fi
 
-echo -e "\n${RED}${BLD}  HELLHOUND — Uninstall${RST}\n"
+echo -e "\n${RED}${BLD}  BEAST (Bounty Hunter) — Uninstall${RST}\n"
 info "This will remove the following, if present:"
 [ -d "$VENV_DIR" ]        && echo "    - Virtual environment : $VENV_DIR"
 [ -L "$LOCAL_BIN_LINK" ]  && echo "    - Symlink              : $LOCAL_BIN_LINK"
@@ -178,7 +178,7 @@ if [ "$PURGE_SOURCE" -eq 1 ] && [ -d "$SRC_DIR" ]; then
 fi
 
 echo ""
-success "HELLHOUND uninstalled."
+success "Beast uninstalled."
 info "Open a new terminal (or 'source $SHELL_RC') for the alias removal to take effect."
 if [ "$KEEP_DATA" -eq 1 ]; then
     info "Your findings/config are still at $HELLHOUND_HOME — remove manually or re-run without --keep-data."

@@ -1,9 +1,6 @@
 import type { Metadata, Viewport } from "next";
-import { Recursive } from "next/font/google";
 import { SITE } from "@/lib/site";
 import "./globals.css";
-
-const recursive = Recursive({ subsets: ["latin"], axes: ["MONO"], variable: "--font-recursive", display: "swap" });
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE.url),
@@ -23,7 +20,7 @@ export const viewport: Viewport = { themeColor: "#13120e", colorScheme: "dark" }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={recursive.variable} suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <body suppressHydrationWarning>{children}</body>
     </html>
   );

@@ -161,30 +161,51 @@ if [ -f /etc/debian_version ] && ! python3 -m venv --help &>/dev/null 2>&1; then
 fi
 
 # ── Node.js / npm (needed for beast --gui brain tab) ──
-if ! command -v node &>/dev/null || ! command -v npm &>/dev/null; then
-    info "Node.js / npm not found — installing…"
+# Brain requires Next 16 + React 19, which need Node 20+.
+# Debian/Kali/Ubuntu apt ships Node 18 — always check the version and
+# upgrade via NodeSource LTS if the installed version is too old.
+_node_major() { node --version 2>/dev/null | sed 's/v\([0-9]*\).*/\1/'; }
+_need_node_upgrade() {
+    command -v node &>/dev/null || return 0   # not installed → need install
+    local maj; maj=$(_node_major)
+    [ "${maj:-0}" -lt 20 ] && return 0        # installed but too old → need upgrade
+    return 1                                  # already 20+ → fine
+}
+
+if _need_node_upgrade; then
+    if command -v node &>/dev/null; then
+        info "Node.js $(node --version) is too old for the Brain (needs 20+) — upgrading…"
+    else
+        info "Node.js / npm not found — installing…"
+    fi
     if [ -f /etc/debian_version ]; then
-        # Use NodeSource for a modern LTS (Debian repos often ship an ancient Node)
+        # NodeSource LTS gives Node 22 — far newer than Debian apt's Node 18
         if command -v curl &>/dev/null; then
             curl -fsSL https://deb.nodesource.com/setup_lts.x 2>/dev/null | \
                 { _HAS_SUDO && sudo bash || bash; } &>/dev/null || true
         fi
         _apt_install nodejs || true
     elif command -v brew &>/dev/null; then
-        brew install node &>/dev/null || true
+        brew install node &>/dev/null || brew upgrade node &>/dev/null || true
     elif command -v dnf &>/dev/null; then
         dnf install -y nodejs npm &>/dev/null || true
     elif command -v pacman &>/dev/null; then
         pacman -Sy --noconfirm nodejs npm &>/dev/null || true
     fi
     if command -v node &>/dev/null; then
-        success "Node.js ready: $(node --version)"
+        local maj; maj=$(_node_major)
+        if [ "${maj:-0}" -ge 20 ]; then
+            success "Node.js ready: $(node --version)"
+        else
+            warn "Node.js $(node --version) installed but still below 20 — the Brain tab may not work.
+  Install Node.js 20+ manually: https://nodejs.org/en/download then re-run: ./install.sh"
+        fi
     else
         warn "Node.js not installed — the Brain tab in 'beast --gui' won't be available.
-  Install Node.js (https://nodejs.org/en/download) then re-run: ./install.sh"
+  Install Node.js 20+: https://nodejs.org/en/download then re-run: ./install.sh"
     fi
 else
-    success "Node.js ready: $(node --version)"
+    success "Node.js ready: $(node --version) (≥ 20 ✓)"
 fi
 
 # ── Go (needed for the entire recon arsenal) ───────────
@@ -361,16 +382,19 @@ if _pip_install_with_retry -e "$PROJECT_ROOT[gui]"; then
     # shows an "offline" banner (the rest of the GUI is unaffected).
     BRAIN_DIR="$PROJECT_ROOT/beast_gui/brain"
     if [ -f "$BRAIN_DIR/package.json" ]; then
-        if command -v npm &>/dev/null; then
-            # The Brain declares "packageManager": "pnpm@..." — use npx to auto-
-            # download the right pnpm version without requiring a global install.
-            # Install deps (once) then build, so the GUI serves the Brain with
-            # `next start` — it binds in ~1s, vs a slow `next dev` first-compile
-            # that makes the Brain tab look stuck on first open.
+        if command -v npm &>/dev/null || command -v pnpm &>/dev/null; then
+            PNPM_BIN="npx --yes pnpm"
+            if command -v pnpm &>/dev/null; then
+                PNPM_BIN="pnpm"
+            fi
+            # The Brain declares "packageManager": "pnpm@..." — use pnpm or npx to
+            # run the right pnpm version. Install deps (once) then build, so the
+            # GUI serves the Brain with `next start` — it binds in ~1s, vs a slow
+            # `next dev` first-compile that makes the Brain tab look stuck on first open.
             if [ ! -x "$BRAIN_DIR/node_modules/.bin/next" ]; then
                 info "Installing Brain dependencies (one-time, ~a minute)…"
-                (cd "$BRAIN_DIR" && npx --yes pnpm install --frozen-lockfile 2>/dev/null) \
-                    || (cd "$BRAIN_DIR" && npx --yes pnpm install 2>/dev/null) \
+                (cd "$BRAIN_DIR" && $PNPM_BIN install --frozen-lockfile 2>/dev/null) \
+                    || (cd "$BRAIN_DIR" && $PNPM_BIN install 2>/dev/null) \
                     || warn "Brain deps didn't install — Brain tab offline until: cd beast_gui/brain && npx pnpm install && npx pnpm run build"
             fi
             if [ -x "$BRAIN_DIR/node_modules/.bin/next" ]; then
@@ -378,7 +402,7 @@ if _pip_install_with_retry -e "$PROJECT_ROOT[gui]"; then
                     success "Brain ready (knowledge graph in 'beast --gui' → Brain tab)"
                 else
                     info "Building the Brain (one-time)…"
-                    if (cd "$BRAIN_DIR" && npx --yes pnpm run build >/dev/null 2>&1); then
+                    if (cd "$BRAIN_DIR" && $PNPM_BIN run build >/dev/null 2>&1); then
                         success "Brain ready (knowledge graph in 'beast --gui' → Brain tab)"
                     else
                         warn "Brain build didn't finish — it still runs in dev mode (slower first open)."

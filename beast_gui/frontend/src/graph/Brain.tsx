@@ -16,9 +16,12 @@ export default function Brain({ activeTarget }: Props) {
   const onlineRef = useRef<boolean | null>(null);
   const attemptsRef = useRef(0);
 
+  const host = typeof window !== "undefined" && window.location.hostname ? window.location.hostname : "localhost";
+  const [brainBaseUrl, setBrainBaseUrl] = useState(`http://${host}:3220`);
+
   const brainUrl = activeTarget
-    ? `http://localhost:3220/?view=programs&program=${encodeURIComponent(activeTarget)}`
-    : `http://localhost:3220/`;
+    ? `${brainBaseUrl}/?view=programs&program=${encodeURIComponent(activeTarget)}`
+    : `${brainBaseUrl}/`;
 
   useEffect(() => {
     let active = true;
@@ -27,13 +30,17 @@ export default function Brain({ activeTarget }: Props) {
       let up = false;
       try {
         const res = await fetch("/api/brain/status");
-        // A non-OK response is a real "not ready" signal, not a dead state —
-        // treat it as offline and keep polling instead of silently stalling.
-        up = res.ok ? !!(await res.json()).online : false;
+        if (res.ok) {
+          const data = await res.json();
+          up = !!data.online;
+          if (data.url) setBrainBaseUrl(data.url);
+        } else {
+          up = false;
+        }
       } catch {
         // Backend itself unreachable — probe the brain port directly.
         try {
-          await fetch("http://localhost:3220/", { mode: "no-cors" });
+          await fetch(`${brainBaseUrl}/`, { mode: "no-cors" });
           up = true;
         } catch {
           up = false;
@@ -81,6 +88,11 @@ export default function Brain({ activeTarget }: Props) {
         <div style={{ padding: "12px 20px", background: "#1f1d17", borderBottom: "1px solid #322f25", color: "#efe6d0", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.85rem", zIndex: 20 }}>
           <span>
             <strong style={{ color: "#ff6a3d" }}>Brain service taking longer to respond:</strong> Log at <code>/tmp/beast-brain.log</code>.
+            {typeof window !== "undefined" && window.location.port === "8787" && (
+              <span style={{ display: "block", color: "#bdae93", fontSize: "0.78rem", marginTop: "3px" }}>
+                Running in Docker? Ensure port 3220 is mapped: <code>docker run -p 8787:8787 -p 3220:3220 ...</code>
+              </span>
+            )}
           </span>
           <div style={{ display: "flex", gap: "8px" }}>
             <button

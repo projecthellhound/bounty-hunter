@@ -6,6 +6,7 @@
   --dim: #8f8874;
   --hot: #ff6a3d;
   --red: #ff3b30;
+  --font-recursive: "Recursive", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }

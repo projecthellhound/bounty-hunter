@@ -125,6 +125,19 @@ kill $(lsof -t -i :8790) 2>/dev/null || true
 kill $(lsof -t -i :3220) 2>/dev/null || true
 ```
 
+### Issue: Docker (Windows / macOS) — Brain tab stuck on "Initializing Beast Brain"
+**Cause:** Beast's GUI backend runs on port `8787` and the Brain visualization runs on port `3220`. If only `-p 8787:8787` is passed to `docker run`, your host browser cannot reach port `3220` inside the container.
+**Fix:**
+Ensure port `3220` is mapped when running the container:
+```bash
+docker run --rm -it -p 8787:8787 -p 3220:3220 -v beast-data:/root/.beast beast
+```
+If you already built the image before this update, rebuild it so the Brain is compiled ahead of time:
+```bash
+git pull origin main
+docker build -t beast .
+```
+
 ---
 
 ## 5. How to Report an Issue / Collect Diagnostics

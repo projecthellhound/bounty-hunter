@@ -170,7 +170,7 @@ The cross-platform path — runs the complete Linux toolchain in a container, so
 git clone https://github.com/projecthellhound/bounty-hunter.git
 cd bounty-hunter
 docker build -t beast .
-docker run --rm -it -p 8787:8787 -v beast-data:/root/.beast beast
+docker run --rm -it -p 8787:8787 -p 3220:3220 -v beast-data:/root/.beast beast
 # then open http://localhost:8787
 ```
 
