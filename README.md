@@ -60,7 +60,7 @@
 A live map of everything Beast knows, built straight from its own data — it updates itself as the agent runs. Skills and the full tool arsenal are grouped into domains; a separate dial is the running timeline of **lessons learned**, banded from validated down to still-exploratory. No fabricated numbers — every count is real.
 
 <p align="center">
-  <img src="Images/brain_visual.gif" alt="The Brain — Beast's live knowledge graph of skills, tools, lessons and findings" width="100%"/>
+  <img src="Images/brain-visual.gif" alt="The Brain — Beast's live knowledge graph of skills, tools, lessons and findings" width="100%"/>
   <br><sub>Skills and the full tool arsenal grouped into domains, plus a running timeline of lessons learned — every count pulled straight from Beast's own data.</sub>
 </p>
 

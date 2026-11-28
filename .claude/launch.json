@@ -1,0 +1,1 @@
+{ "version": "0.0.1", "configurations": [ { "name": "beast-gui", "runtimeExecutable": "/home/joe/.beast-env/bin/python3", "runtimeArgs": ["-m", "uvicorn", "beast_gui.backend.server:app", "--host", "127.0.0.1", "--port", "8790", "--log-level", "warning"], "port": 8790, "autoPort": false } ] }
