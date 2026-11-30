@@ -193,6 +193,26 @@ function placeDial(order: Group[], geo: Geo, dial: CNode["dial"], nodeRadius: (c
   return { classes, weaks, gap: (classGap * unit) / 2 };
 }
 
+// Builds the Payloads dial: one hub per vuln class, dot-count = that class's
+// payload count. With no `counts` it uses the curated built-in counts (offline
+// baseline); the client passes live counts (curated + fetched) once the lists
+// load so each hub densifies into a proper sunflower. Capped so a 600-item list
+// still draws a sane, dense-but-readable disc (~the LESSONS dial's density).
+export function buildPayloadDial(counts?: Record<string, number>): Dial {
+  const plGroups: Group[] = PAYLOADS.map((g) => {
+    const n = Math.max(1, Math.min(160, (counts ? counts[g.id] : 0) || g.items.length));
+    return { id: g.id, name: g.name, count: n, bounty: 0,
+      weaknesses: [{ name: g.name, count: n, bounty: 0, plain: true, sev: "2".repeat(n) }] };
+  });
+  const pld = placeDial(plGroups, GEO_V, "pl", (n) => 9 + Math.sqrt(n) * 1.1, false);
+  const d: Dial = { classes: pld.classes, weaks: pld.weaks, links: [], rb: Math.max(GEO_V.R0 + 60, ...pld.classes.map((c) => c.tip)) + 20, gap: pld.gap, geo: GEO_V, kind: "pl" };
+  for (const c of d.classes) c.bz = d.rb;
+  // No report "leaves" behind a payload strip — the probes live in the side
+  // panel — so mark them loaded up front; keeps the map from firing /api/leaves.
+  for (const w of d.weaks) w.loaded = true;
+  return d;
+}
+
 export function build(graph: Graph): Model {
   // 1. Order the classes round the dial so that classes sharing many reports sit next to each other.
   const weight = new Map<string, number>();
@@ -353,21 +373,13 @@ export function build(graph: Graph): Model {
   }
 
   const cveTotal = sum(cve.classes.map((c) => c.count)), cveHot = sum(cve.classes.map((c) => c.hot || 0));
-  // 10. The Payloads lens: one hub per vuln class (from the curated payload
-  // book), each a small cluster of dots — one per copy-ready probe. The real
-  // content lives in the side panel; here the dial just gives each class a
-  // reachable hub, matching how SKILLS/LESSONS read.
-  const plGroups: Group[] = PAYLOADS.map((g) => ({
-    id: g.id, name: g.name, count: g.items.length, bounty: 0,
-    weaknesses: [{ name: g.name, count: g.items.length, bounty: 0, plain: true, sev: "2".repeat(Math.max(1, g.items.length)) }],
-  }));
-  const pld = placeDial(plGroups, GEO_V, "pl", (n) => 9 + Math.sqrt(n) * 1.1, false);
-  const payloads: Dial = { classes: pld.classes, weaks: pld.weaks, links: [], rb: Math.max(GEO_V.R0 + 60, ...pld.classes.map((c) => c.tip)) + 20, gap: pld.gap, geo: GEO_V, kind: "pl" };
-  for (const c of payloads.classes) c.bz = payloads.rb;
-  // There are no report "leaves" behind a payload strip — the probes live in
-  // the side panel — so mark them loaded up front; this keeps the map from
-  // firing /api/leaves fetches when a payload hub or strip is opened.
-  for (const w of payloads.weaks) w.loaded = true;
+  // 10. The Payloads lens: one hub per vuln class, each blooming into a dense
+  // sunflower of dots — one per copy-ready probe — like the LESSONS dial. The
+  // dot count is the class's payload count; `counts` lets the client re-build
+  // this dial once the LIVE lists load so a hub with 300 fetched payloads reads
+  // as a dense disc instead of the 4-8 curated dots. Built here with the curated
+  // counts as the offline baseline.
+  const payloads = buildPayloadDial();
 
   return { classes, weaks, links, progs, rb, gap, cve, ring, cveTotal, cveHot, core: [], bunches: new Map(), programs, payloads, orbits };
 }

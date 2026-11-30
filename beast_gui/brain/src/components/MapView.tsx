@@ -6,11 +6,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Graph, Leaf } from "@/lib/db";
 import { SEVERITIES, STATUSES, statusLabel } from "@/lib/taxonomy";
 import { money, num, plural } from "./map/format";
-import { CVE_DOTS, NONE, SURFACE_DOTS, build, ensureDisc, placeCore } from "./map/layout";
+import { CVE_DOTS, NONE, SURFACE_DOTS, build, buildPayloadDial, ensureDisc, placeCore } from "./map/layout";
 import type { Focus, Lens, Model, Node, WNode } from "./map/layout";
 import { namesPerPage, startMap } from "./map/renderer";
 import { SITE } from "@/lib/site";
-import { payloadGroup } from "@/lib/payloads";
+import { PAYLOADS, payloadGroup } from "@/lib/payloads";
 import Find from "./Find";
 import Mark from "./Mark";
 import CveList from "./CveList";
@@ -85,6 +85,10 @@ export default function MapView({ graph, viewer = null, needsKey = false }: { gr
       if (!strip) return;
       wantLeaf.current = n.id; n = strip;
     }
+    // A payload class is exactly one strip of probes — opening the hub should
+    // bloom that strip straight into its dense sunflower disc (like opening a
+    // lesson band), not stop at the bare hub. Redirect it to its weakness.
+    if (n?.k === "cls" && n.dial === "pl" && n.weaks[0]) n = n.weaks[0];
     // On an index a strip stands for a hub on the dial below (a program, a month): opening it goes there.
     if (n?.k === "weak" && n.hub) n = n.hub;
     // A program can be shown two ways: opened in the Programs view, or marked on the vulnerability dial.
@@ -152,23 +156,38 @@ export default function MapView({ graph, viewer = null, needsKey = false }: { gr
     return () => { live = false; };
   }, [lens, model]);
 
-  // Payloads lens: when a class hub is focused, try to pull a VAST live list for
-  // it (/api/payloads -> PayloadsAllTheThings/payloadbox/SecLists) to augment the
-  // hand-curated essentials. If the network is unreachable or the class has no
-  // live source, livePayloads stays empty and the panel just shows the built-in
-  // set — nothing heavy is kept on disk.
-  const [livePayloads, setLivePayloads] = useState<{ id: string; items: string[]; source: string | null; loading: boolean }>({ id: "", items: [], source: null, loading: false });
+  // Payloads lens: the FIRST time it opens, pull the vast live lists for every
+  // class in parallel (/api/payloads -> PayloadsAllTheThings/payloadbox/SecLists),
+  // cache them, and REBUILD the dial so each hub's dot-count = its real payload
+  // count — turning the sparse 4-8-dot hubs into dense sunflowers like the
+  // LESSONS dial. Offline (lists empty) it just keeps the curated baseline. The
+  // cached lists also feed the side panel, so clicking a hub is instant.
+  const [payloadLists, setPayloadLists] = useState<Record<string, string[]>>({});
+  const [payloadsLoading, setPayloadsLoading] = useState(false);
+  const payloadsFetched = useRef(false);
   useEffect(() => {
-    const id = lens === "payloads" && focus.cls ? focus.cls.id : "";
-    if (!id) { setLivePayloads({ id: "", items: [], source: null, loading: false }); return; }
+    if (lens !== "payloads" || payloadsFetched.current) return;
+    payloadsFetched.current = true;
     let live = true;
-    setLivePayloads({ id, items: [], source: null, loading: true });
-    fetch(`/api/payloads?class=${encodeURIComponent(id)}`)
-      .then((r) => r.json())
-      .then((d) => { if (live) setLivePayloads({ id, items: Array.isArray(d.items) ? d.items : [], source: d.source || null, loading: false }); })
-      .catch(() => { if (live) setLivePayloads({ id, items: [], source: null, loading: false }); });
+    setPayloadsLoading(true);
+    Promise.all(PAYLOADS.map((g) =>
+      fetch(`/api/payloads?class=${g.id}`).then((r) => r.json())
+        .then((d) => [g.id, Array.isArray(d.items) ? d.items : []] as [string, string[]])
+        .catch(() => [g.id, []] as [string, string[]])
+    )).then((entries) => {
+      if (!live) return;
+      const lists = Object.fromEntries(entries) as Record<string, string[]>;
+      setPayloadLists(lists);
+      setPayloadsLoading(false);
+      const counts: Record<string, number> = {};
+      for (const g of PAYLOADS) counts[g.id] = g.items.length + (lists[g.id]?.length || 0);
+      // Mutate in place (same pattern as placeCore) so startMap's closed-over
+      // model sees it; dataVer bump invalidates the frame cache -> redraw.
+      model.payloads = buildPayloadDial(counts);
+      dataVer.current++; setTick((t) => t + 1);
+    });
     return () => { live = false; };
-  }, [lens, focus.cls]);
+  }, [lens, model]);
 
   // A program open on the dial: find which dots are its reports.
   useEffect(() => {
@@ -619,10 +638,10 @@ export default function MapView({ graph, viewer = null, needsKey = false }: { gr
                 </div>
               );
             })}
-            {livePayloads.id === g.id && livePayloads.loading && <p className={s.payMore}>Fetching more payloads…</p>}
-            {livePayloads.id === g.id && !livePayloads.loading && livePayloads.items.length > 0 && (<>
-              <h3 className={s.payMoreHead}>+{livePayloads.items.length} live <span className={s.paySrc}>{livePayloads.source}</span></h3>
-              {livePayloads.items.slice(0, 200).map((code, i) => {
+            {payloadsLoading && !payloadLists[g.id] && <p className={s.payMore}>Fetching more payloads…</p>}
+            {(payloadLists[g.id]?.length || 0) > 0 && (<>
+              <h3 className={s.payMoreHead}>+{payloadLists[g.id].length} live <span className={s.paySrc}>from the hunter wordlists</span></h3>
+              {payloadLists[g.id].slice(0, 200).map((code, i) => {
                 const key = `live:${g.id}:${i}`;
                 return (
                   <div key={key} className={s.payLive}>
@@ -631,7 +650,7 @@ export default function MapView({ graph, viewer = null, needsKey = false }: { gr
                   </div>
                 );
               })}
-              {livePayloads.items.length > 200 && <p className={s.payMore}>Showing first 200 of {livePayloads.items.length}.</p>}
+              {payloadLists[g.id].length > 200 && <p className={s.payMore}>Showing first 200 of {payloadLists[g.id].length}.</p>}
             </>)}
           </>);
         })()}
