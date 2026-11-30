@@ -1244,12 +1244,7 @@ export default function App() {
             });
           })()}
 
-          {statusLabel && (
-            <div className="turn-status-bar">
-              <span className="spinner" />
-              <span>{statusLabel}</span>
-            </div>
-          )}
+          {busy && <WorkingStatus label={statusLabel} />}
         </div>
 
         {userScrolled && entries.length > 0 && (
@@ -1572,6 +1567,44 @@ function TargetRow({ name, label, nested, active, onSelect, onDelete }: {
         <span className="target-dot" /><span className="target-name">{label}</span>
       </button>
       <button className="target-del" title="Remove this target" onClick={(e) => { e.stopPropagation(); setConfirming(true); }}>✕</button>
+    </div>
+  );
+}
+
+// The rotating "it's working" phrases, ported verbatim from the TUI's
+// WorkingIndicator (hellhound/core/tui_status.py) so the GUI and terminal
+// speak with the same voice. Loose "just starting -> deep in it -> wrapping
+// up" order; walked by elapsed seconds so a long turn visibly moves through
+// them instead of sitting on one word.
+const HUNT_PHRASES = [
+  "Picking up the scent", "On the hunt", "Sniffing around", "Digging in",
+  "Working on it", "Poking the target", "Cooking", "Chasing it down",
+  "Correlating", "Still at it", "Wrapping up",
+];
+const PHRASE_EVERY = 4; // seconds each phrase stays up (matches the TUI)
+
+// The live status line shown for the whole duration of a turn. When a tool
+// pins a specific label (set_label -> status_label), we show THAT; otherwise
+// we cycle the hunt phrases. The text itself shimmers (a slow highlight
+// sweeping across dimmed characters) for the "Claude feel" — the TUI gets the
+// same liveness from its braille spinner.
+function WorkingStatus({ label }: { label: string }) {
+  const [t0] = useState(() => Date.now());
+  const [, force] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => force((n) => (n + 1) % 1_000_000), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const elapsed = Math.floor((Date.now() - t0) / 1000);
+  // A pinned tool label already carries its own "(Ns)" timer, so don't double
+  // it; a bare phrase gets the global elapsed appended.
+  const text = label || `${HUNT_PHRASES[Math.floor(elapsed / PHRASE_EVERY) % HUNT_PHRASES.length]}…`;
+  const suffix = label ? "esc to cancel" : `${elapsed}s · esc to cancel`;
+  return (
+    <div className="turn-status-bar">
+      <span className="spinner" />
+      <span className="shimmer-text">{text}</span>
+      <span className="status-elapsed">{suffix}</span>
     </div>
   );
 }

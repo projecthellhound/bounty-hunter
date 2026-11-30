@@ -1240,8 +1240,37 @@
   gap: 10px;
   color: var(--muted);
   font-size: 12px;
-  font-style: italic;
   padding: 6px 0;
+}
+/* "Claude feel": a slow highlight sweeping left-to-right across dimmed text,
+   so the working line visibly breathes instead of sitting flat. The gradient
+   is clipped to the glyphs (background-clip: text) and its position animates. */
+.shimmer-text {
+  font-style: italic;
+  background: linear-gradient(
+    100deg,
+    var(--muted) 0%, var(--muted) 38%,
+    var(--text) 50%,
+    var(--muted) 62%, var(--muted) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  animation: shimmer 2.4s linear infinite;
+}
+@keyframes shimmer {
+  0%   { background-position: 160% 0; }
+  100% { background-position: -60% 0; }
+}
+.status-elapsed {
+  color: var(--faint);
+  font-size: 11px;
+  font-style: normal;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shimmer-text { animation: none; color: var(--text-dim); -webkit-text-fill-color: var(--text-dim); }
 }
 .spinner {
   width: 11px;
