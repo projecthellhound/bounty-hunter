@@ -7,10 +7,13 @@ via subprocess - no agent.py internals. agent.py re-imports both executors so
 TOOL_REGISTRY wiring is unchanged.
 """
 import json
+import os
 import socket
 import subprocess
+import tempfile
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
+from xml.etree import ElementTree as ET
 
 from hellhound.core.ai_utils import load_config
 from hellhound.core.tasks import Target
@@ -216,5 +219,61 @@ def _execute_nmap_service_scan(args: Dict[str, Any], target: Target, emit: Any) 
         "note": (
             f"{len(open_services)} open service(s), {len(script_findings)} NSE script hit(s) (vuln+default scripts). "
             "NSE 'vuln' script hits are leads, not confirmed vulnerabilities — verify each one manually before record_finding."
+        ),
+    }
+
+
+def _execute_port_service_scan(args: Dict[str, Any], target: Target, emit: Any) -> Dict[str, Any]:
+    """One-call naabu→nmap chain: discover open ports with port_scan, then feed
+    JUST those ports straight into nmap_service_scan per host for service/version
+    + NSE detection. Saves the two-step dance of running port_scan, reading the
+    ports, then hand-passing them to nmap_service_scan. Ports are passed through
+    explicitly, so it sidesteps the open_ports state-shape difference between the
+    two tools. Both underlying tools keep their own RoE gating."""
+    # Stage 1 — discover open ports (reuse the real executor, no dup logic).
+    scan = _execute_port_scan(args, target, emit)
+    if isinstance(scan, dict) and scan.get("error"):
+        return scan  # naabu missing / failed — surface as-is
+
+    open_ports = scan.get("open_ports", []) if isinstance(scan, dict) else []
+    if not open_ports:
+        return {
+            "status": "no_open_ports",
+            "hosts_scanned": scan.get("hosts_scanned", []),
+            "note": "port_scan found no open ports, so there's nothing for nmap to fingerprint.",
+        }
+
+    # Group discovered ports per host.
+    by_host: Dict[str, List[str]] = {}
+    for p in open_ports:
+        h = p.get("host") or p.get("ip")
+        if not h or p.get("port") is None:
+            continue
+        by_host.setdefault(str(h), []).append(str(p.get("port")))
+
+    if emit and hasattr(emit, "set_label"):
+        emit.set_label(f"nmap service scan on {len(by_host)} host(s) ({len(open_ports)} open port(s))")
+
+    # Stage 2 — nmap service/version scan per host, only the open ports.
+    services: List[Dict[str, Any]] = []
+    for host, ports in by_host.items():
+        res = _execute_nmap_service_scan(
+            {"host": host, "ports": ",".join(sorted(set(ports), key=lambda x: int(x) if x.isdigit() else 0))},
+            target, emit,
+        )
+        services.append({"host": host, "ports": ports, "result": res})
+
+    total_services = sum(len((s["result"] or {}).get("open_services", []) or []) for s in services)
+    total_nse = sum(len((s["result"] or {}).get("script_findings", []) or []) for s in services)
+    return {
+        "status": "success",
+        "hosts_scanned": scan.get("hosts_scanned", []),
+        "open_ports_found": len(open_ports),
+        "hosts_fingerprinted": len(by_host),
+        "services": services,
+        "note": (
+            f"naabu→nmap chain: {len(open_ports)} open port(s) across {len(by_host)} host(s) → "
+            f"{total_services} service(s) fingerprinted, {total_nse} NSE script hit(s). "
+            "NSE 'vuln' hits are leads, not confirmed — verify manually before record_finding."
         ),
     }

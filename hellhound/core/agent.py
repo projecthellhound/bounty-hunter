@@ -144,7 +144,7 @@ from hellhound.core.tools.osint_recon import (  # noqa: E402
     _fence_untrusted,
 )
 
-from hellhound.core.tools.network_recon import _execute_port_scan, _execute_nmap_service_scan  # noqa: E402
+from hellhound.core.tools.network_recon import _execute_port_scan, _execute_nmap_service_scan, _execute_port_service_scan  # noqa: E402
 
 from hellhound.core.tools.cookie_tools import _execute_cookie_inspector, _classify_cookie_value  # noqa: E402
 
@@ -12283,6 +12283,25 @@ TOOL_REGISTRY: Dict[str, ToolSpec] = {
             "required": ["hosts"]
         },
         executor=_execute_port_scan
+    ),
+    "port_service_scan": ToolSpec(
+        name="port_service_scan",
+        description=(
+            "One-call naabu→nmap chain: discovers open ports (naabu) and immediately fingerprints "
+            "service/version + runs NSE vuln/default scripts (nmap) on JUST those ports, per host. "
+            "Use this instead of calling port_scan then nmap_service_scan by hand when you want open "
+            "ports AND what's running on them in a single step. Active traffic to the target — both "
+            "stages keep their own RoE gating."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "hosts": {"type": "string", "description": "Target host, IP, domain, or comma-separated list to scan."},
+                "ports": {"type": "string", "description": "Ports for the naabu discovery stage (e.g. 'top-100', 'top-1000', 'full', '80,443,8000-9000').", "default": "top-100"}
+            },
+            "required": ["hosts"]
+        },
+        executor=_execute_port_service_scan
     ),
     "permute_subdomains": ToolSpec(
         name="permute_subdomains",

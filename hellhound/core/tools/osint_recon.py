@@ -1778,9 +1778,10 @@ def _execute_google_dork(args: Dict[str, Any], target: Target, emit: Any) -> Dic
     """
     Runs a Google dork query and returns result URLs. Defaults to scoping
     the query to the active target with `site:<domain>` unless the
-    researcher passed a fully custom query. Non-interactive port of the
-    researcher's dorking.py (which was written for a human typing into a
-    terminal prompt — this takes the same inputs as tool args instead).
+    researcher passed a fully custom query. This is the productized,
+    non-interactive version of the old community-scripts/dorking.py prototype
+    (which prompted a human at a terminal); it takes the same inputs as tool
+    args instead, so that standalone prototype was removed.
     """
     try:
         from googlesearch import search  # type: ignore
