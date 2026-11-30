@@ -10,9 +10,9 @@ export const MAX_KEYS = 5;
 const SESSION_DAYS = 30;
 const sha = (v: string) => createHash("sha256").update(v).digest("hex");
 const emails = (v?: string) => (v || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
-/** With HEXBRAIN_INVITE_ONLY=true anyone may sign in, but only invited people (and the admins in HEXBRAIN_ADMINS) may create and use API keys. */
-export const inviteOnly = () => process.env.HEXBRAIN_INVITE_ONLY === "true";
-export const isAdmin = (email: string | null) => !!email && emails(process.env.HEXBRAIN_ADMINS).includes(email.toLowerCase());
+/** With BRAIN_INVITE_ONLY=true anyone may sign in, but only invited people (and the admins in BRAIN_ADMINS) may create and use API keys. */
+export const inviteOnly = () => process.env.BRAIN_INVITE_ONLY === "true";
+export const isAdmin = (email: string | null) => !!email && emails(process.env.BRAIN_ADMINS).includes(email.toLowerCase());
 export const mayUseApi = (email: string | null) =>
   !inviteOnly() || isAdmin(email) || (!!email && !!db().prepare("SELECT 1 FROM invites WHERE email = ?").get(email.toLowerCase()));
 export type Invite = { email: string; created_at: string; joined: number };
@@ -37,9 +37,9 @@ const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.fr
 
 /** Sign-in is open as soon as the Google details are in place. */
 export const signInLive = () => !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
-/** Whether the API needs a key. The owner can leave it open with HEXBRAIN_OPEN_API=true. */
+/** Whether the API needs a key. The owner can leave it open with BRAIN_OPEN_API=true. */
 // On the live site it always needs one, so nothing is open by accident; on a developer's machine it is open until keys are set up.
-export const keysRequired = () => process.env.HEXBRAIN_OPEN_API !== "true" && (process.env.NODE_ENV === "production" || signInLive() || !!process.env.HEXBRAIN_API_KEY);
+export const keysRequired = () => process.env.BRAIN_OPEN_API !== "true" && (process.env.NODE_ENV === "production" || signInLive() || !!process.env.BRAIN_API_KEY);
 export const cookieOptions = (maxAge: number) => ({ httpOnly: true, secure: SITE.url.startsWith("https://"), sameSite: "lax" as const, path: "/", maxAge });
 
 export type User = { id: number; email: string | null; name: string | null; picture: string | null; created_at: string };
@@ -100,7 +100,7 @@ export function deleteUser(userId: number) {
 /** Who is calling the API: `id` names the account (for request limits, so extra keys buy nothing), or is empty when the API is open and no key was sent. Null means refuse. */
 export function identify(req: Request): { id: string } | null {
   const sent = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim() || req.headers.get("x-api-key") || "";
-  const owner = process.env.HEXBRAIN_API_KEY;
+  const owner = process.env.BRAIN_API_KEY;
   if (owner && sent && same(sent, owner)) return { id: "owner" };
   if (sent.startsWith("sk_")) {
     const row = db().prepare("SELECT k.id, k.user_id, u.email FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.hash = ? AND k.revoked_at IS NULL").get(sha(sent)) as { id: number; user_id: number; email: string | null } | undefined;

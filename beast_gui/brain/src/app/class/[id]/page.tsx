@@ -41,7 +41,7 @@ export default async function ClassPage({ params, searchParams }: Props) {
         <div><b>{n(c.weaknesses.length)}</b><span>weaknesses</span></div>
         {c.bounty > 0 && <div><b>{usd(c.bounty)}</b><span>paid in bounties</span></div>}
       </div>
-      <p className={s.acts}><Link href={`/?class=${c.id}`}>See it on the map</Link><Link href="/bypasses">Bypass library</Link><Link href="/payloads">Payloads</Link></p>
+      <p className={s.acts}><Link href={`/?class=${c.id}`}>See it on the map</Link><Link href={`/payloads#${c.id}`}>Payloads for {c.id}</Link></p>
 
       <h2>Weaknesses in this class</h2>
       <Bars rows={c.weaknesses.map((w) => ({ name: w.name, count: w.count }))} />

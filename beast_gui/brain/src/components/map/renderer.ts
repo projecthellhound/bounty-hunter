@@ -16,7 +16,7 @@ export type MapRefs = {
 };
 export type MapHooks = { setFocus: (n: Node | null) => void; stepOut: () => void; open: (path: string) => void };
 
-const INK = "239,230,208", HOT = "255,106,61", RED = "255,59,48", BG = "#13120e";
+const INK = "245,245,245", HOT = "229,72,77", RED = "229,72,77", BG = "#0a0a0a";
 const PANEL = 430;   // width of the side panel
 const SPEED = 120;   // how fast a signal travels, in map units per second
 const ROW = 31;      // height of one entry in a name column
@@ -277,7 +277,7 @@ export function startMap(cv: HTMLCanvasElement, svg: SVGSVGElement, model: Model
       if (bl > 0) {
         // Opening: every dot travels from its place in the strip to its place in a disc.
         const [dcx, dcy] = P(w.discAt, w.a), buf = bufFor(w), root = P(G.R0 + 2, w.a);
-        g.fillStyle = `rgba(19,18,14,${0.94 * bl})`; circle(dcx, dcy, w.discR * k + 12); g.fill();
+        g.fillStyle = `rgba(10,10,10,${0.94 * bl})`; circle(dcx, dcy, w.discR * k + 12); g.fill();
         g.strokeStyle = `rgba(${INK},${0.4 * bl * al})`; g.beginPath(); g.moveTo(root[0], root[1]); g.lineTo(dcx, dcy); g.stroke();
         for (let i = 0; i < w.n; i++) {
           const row = (i / w.cols) | 0, lx = i - row * w.cols - h0, gx = sx + dux * row + dtx * lx, gy = sy + duy * row + dty * lx;
@@ -538,7 +538,7 @@ export function startMap(cv: HTMLCanvasElement, svg: SVGSVGElement, model: Model
   const drawLogo = (p: PNode, x: number, y: number, R: number, al: number, hi: boolean) => {
     const im = getLogo(p), ready = !!im && im.complete && im.naturalWidth > 0;
     g.globalAlpha = al;
-    g.fillStyle = ready ? `rgb(${INK})` : "#232017"; circle(x, y, R); g.fill();
+    g.fillStyle = ready ? `rgb(${INK})` : "#1c1c1c"; circle(x, y, R); g.fill();
     if (ready) { g.save(); circle(x, y, Math.max(1, R - 0.5)); g.clip(); g.drawImage(im!, x - R, y - R, R * 2, R * 2); g.restore(); }
     g.globalAlpha = 1;
     g.strokeStyle = `rgba(${hi ? HOT : INK},${al * (hi ? 1 : ready ? 0.6 : 0.28)})`; g.lineWidth = hi ? 1.8 : 1; circle(x, y, R + (hi ? 2 : 0)); g.stroke(); g.lineWidth = 1;

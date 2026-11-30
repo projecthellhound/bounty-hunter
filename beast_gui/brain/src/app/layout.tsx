@@ -16,7 +16,7 @@ export const metadata: Metadata = {
   formatDetection: { telephone: false, email: false, address: false },
 };
 export const dynamic = "force-dynamic"; // every page carries a fresh security code, so none are built ahead of time
-export const viewport: Viewport = { themeColor: "#13120e", colorScheme: "dark" };
+export const viewport: Viewport = { themeColor: "#0a0a0a", colorScheme: "dark" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { db } from "@/lib/db";
 
-const dir = join(dirname(process.env.HEXBRAIN_DB || join(process.cwd(), "data", "hexbrain.db")), "subdomains");
+const dir = join(dirname(process.env.BRAIN_DB || join(process.cwd(), "data", "brain.db")), "subdomains");
 const fileOf = (handle: string) => join(dir, handle + ".txt.gz");
 
 export type Surface = { handle: string; total: number; roots: [string, number][]; branches: Branch[]; updated: string | null };

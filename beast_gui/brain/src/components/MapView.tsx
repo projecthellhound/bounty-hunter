@@ -269,29 +269,30 @@ export default function MapView({ graph, viewer = null, needsKey = false }: { gr
     <div className={s.root}>
       <canvas ref={canvasRef} className={s.canvas} aria-label="Map of disclosed vulnerability reports grouped by class, weakness and program" />
       <svg ref={svgRef} className={s.labels} aria-hidden="true" />
-      <span className={`${s.corner} ${s.tl}`} /><span className={`${s.corner} ${s.tr}`} /><span className={`${s.corner} ${s.bl}`} /><span className={`${s.corner} ${s.br}`} />
 
       <header className={s.top}>
         <div className={s.lensContainer}>
           {!active && !index && graph.total > 0 && (
             <div className={s.lensCard} role="group" aria-label="Brain View Mode">
               <button className={`${s.lensTab} ${lens === "classes" ? s.lensTabActive : ""}`} onClick={() => setLens("classes")}>
-                <span className={s.lensNum}>01</span>
                 <span className={s.lensDot} />
                 <span className={s.lensTitle}>SKILLS</span>
               </button>
               <div className={s.lensDivider} />
               <button className={`${s.lensTab} ${onProg ? s.lensTabActive : ""}`} onClick={() => setLens("programs")}>
-                <span className={s.lensNum}>02</span>
                 <span className={s.lensDot} />
                 <span className={s.lensTitle}>TARGETS</span>
               </button>
               <div className={s.lensDivider} />
               <button className={`${s.lensTab} ${lens === "cves" ? s.lensTabActive : ""}`} onClick={() => setLens("cves")}>
-                <span className={s.lensNum}>03</span>
                 <span className={s.lensDot} />
                 <span className={s.lensTitle}>LESSONS</span>
               </button>
+              <div className={s.lensDivider} />
+              <a className={s.lensTab} href="/payloads">
+                <span className={s.lensDot} />
+                <span className={s.lensTitle}>PAYLOADS</span>
+              </a>
             </div>
           )}
           {(active || index) && (
@@ -586,7 +587,7 @@ export default function MapView({ graph, viewer = null, needsKey = false }: { gr
             <h2>Connect your AI to {SITE.name}</h2>
             <p>Your assistant can search these reports, read any write-up, pull a playbook for a bug class and check what a program has already paid for. Read-only.</p>
             {([
-              ["Claude Code", `claude mcp add --transport http hexbrain ${site}/api/mcp${needsKey ? ' --header "Authorization: Bearer YOUR_KEY"' : ""}`],
+              ["Claude Code", `claude mcp add --transport http brain ${site}/api/mcp${needsKey ? ' --header "Authorization: Bearer YOUR_KEY"' : ""}`],
               ["Claude, ChatGPT and other MCP clients: add this server address", `${site}/api/mcp`],
               ["Custom GPT Action or any HTTP client: import this description", `${site}/api/v1/openapi.json`],
             ] as const).map(([label, value]) => (

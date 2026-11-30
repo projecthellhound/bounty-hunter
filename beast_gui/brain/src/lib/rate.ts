@@ -3,13 +3,13 @@
 const hits = new Map<string, { n: number; reset: number }>();
 
 /** The visitor's address as the nearest trusted proxy saw it. Visitors can put anything at the front of
- *  X-Forwarded-For, so the entry is counted from the end: HEXBRAIN_PROXY_HOPS proxies sit in front of the app (default 1).
- *  A host that passes the address in a header of its own can name it in HEXBRAIN_CLIENT_IP_HEADER; no such header is trusted unless named. */
+ *  X-Forwarded-For, so the entry is counted from the end: BRAIN_PROXY_HOPS proxies sit in front of the app (default 1).
+ *  A host that passes the address in a header of its own can name it in BRAIN_CLIENT_IP_HEADER; no such header is trusted unless named. */
 function clientIp(req: { headers: Headers }): string {
-  const h = req.headers, named = process.env.HEXBRAIN_CLIENT_IP_HEADER, platform = named ? h.get(named) : null;
+  const h = req.headers, named = process.env.BRAIN_CLIENT_IP_HEADER, platform = named ? h.get(named) : null;
   if (platform) return platform.split(",")[0].trim();
   const chain = (h.get("x-forwarded-for") || "").split(",").map((s) => s.trim()).filter(Boolean);
-  const hops = Math.max(1, Number(process.env.HEXBRAIN_PROXY_HOPS) || 1);
+  const hops = Math.max(1, Number(process.env.BRAIN_PROXY_HOPS) || 1);
   return chain[Math.max(0, chain.length - hops)] || h.get("x-real-ip") || "local";
 }
 /** One IPv6 customer usually holds a whole /64, so those addresses are counted together; IPv4 addresses are counted singly. */

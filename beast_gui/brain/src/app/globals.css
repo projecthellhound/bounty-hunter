@@ -1,18 +1,26 @@
 :root {
-  --bg: #13120e;
-  --raise: #1f1d17;
-  --line: #322f25;
-  --ink: #efe6d0;
-  --dim: #8f8874;
-  --hot: #ff6a3d;
-  --red: #ff3b30;
-  --font-recursive: "Recursive", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  /* Matched to the Beast GUI (beast_gui/frontend/src/App.css): near-black
+     neutrals + a single red accent, so the Brain reads as part of the same
+     app instead of the old warm hexbrain HUD palette. */
+  --bg: #0a0a0a;
+  --raise: #171717;
+  --line: #262626;
+  --ink: #f5f5f5;
+  --dim: #8f8f8f;
+  --hot: #e5484d;
+  --red: #e5484d;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  /* Legacy name kept so existing var(--font-recursive) refs resolve — now the
+     GUI sans stack (the "Recursive" webfont was never shipped in this fork, so
+     it was already falling back to mono anyway). */
+  --font-recursive: var(--font-ui);
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--ink); }
-body { font-family: var(--font-recursive), system-ui, sans-serif; font-size: 16px; line-height: 1.5; font-variation-settings: "MONO" 0; -webkit-font-smoothing: antialiased; }
+body { font-family: var(--font-ui); font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; letter-spacing: 0.01em; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 a { color: inherit; }
 :focus-visible { outline: 2px solid var(--hot); outline-offset: 3px; border-radius: 3px; }
-::selection { background: var(--hot); color: var(--bg); }
+::selection { background: var(--hot); color: #fff; }

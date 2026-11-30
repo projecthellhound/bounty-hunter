@@ -12,11 +12,11 @@ export default function Image() {
   const g = getGraph(), n = (v: number) => v.toLocaleString("en-US");
   return new ImageResponse(
     (
-      <div style={{ width: "100%", height: "100%", display: "flex", background: "#13120e", color: "#efe6d0", padding: 72, alignItems: "center" }}>
+      <div style={{ width: "100%", height: "100%", display: "flex", background: "#0a0a0a", color: "#f5f5f5", padding: 72, alignItems: "center" }}>
         <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
           <div style={{ fontSize: 34, letterSpacing: 12, textTransform: "uppercase" }}>{SITE.name}</div>
           <div style={{ fontSize: 62, lineHeight: 1.1, marginTop: 36, maxWidth: 640 }}>{SITE.tagline}</div>
-          <div style={{ display: "flex", fontSize: 28, marginTop: 44, color: "#ff6a3d" }}>
+          <div style={{ display: "flex", fontSize: 28, marginTop: 44, color: "#e5484d" }}>
             {n(g.total)} reports · {n(g.weaknessCount)} weaknesses · {n(g.programs)} programs
           </div>
         </div>

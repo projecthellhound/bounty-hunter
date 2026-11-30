@@ -8,7 +8,7 @@ export const contentType = "image/png";
 export default function Icon() {
   return new ImageResponse(
     (
-      <div style={{ width: "100%", height: "100%", display: "flex", background: "#13120e", borderRadius: 20, alignItems: "center", justifyContent: "center" }}>
+      <div style={{ width: "100%", height: "100%", display: "flex", background: "#0a0a0a", borderRadius: 20, alignItems: "center", justifyContent: "center" }}>
         <img src={markDataUri(false)} width={92} height={92} alt="" />
       </div>
     ),

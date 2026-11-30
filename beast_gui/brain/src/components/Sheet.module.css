@@ -3,7 +3,7 @@
 
 /* The dial behind the page: same rings and ticks as the map, cut off by the corner. */
 .dial { position: absolute; width: 860px; height: 860px; right: -330px; top: -390px; pointer-events: none; fill: none; stroke: var(--line); stroke-width: 1; }
-.dial circle:first-of-type { stroke: #2a271f; }
+.dial circle:first-of-type { stroke: #222222; }
 .turn { transform-origin: 400px 400px; animation: turn 240s linear infinite; stroke: #4a4536; }
 @keyframes turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .turn { animation: none; } }
