@@ -9856,6 +9856,40 @@ def _execute_recon_pipeline(args: Dict[str, Any], target: Target, emit: Any) -> 
             except Exception:
                 pass
 
+    def _cancelled() -> bool:
+        # Stop button / Ctrl+C: the running subprocess tool is killed by
+        # tool_shared's heartbeat (via emit.cancelled()); this makes the
+        # pipeline ITSELF bail at the next stage boundary instead of marching
+        # through all 8 stages after the user asked it to stop.
+        return bool(emit is not None and getattr(emit, "cancelled", None) and emit.cancelled())
+
+    def _finalize(inv: Dict[str, Any], cancelled: bool = False) -> Dict[str, Any]:
+        crit_exposed = sum(1 for e in inv.get("exposed_services", []) if e.get("critical"))
+        summary = (f"{len(inv['subdomains'])} subdomain(s), {inv.get('resolved_count', 0)} resolved, "
+                   f"{len(inv['live_hosts'])} live web host(s), "
+                   f"{len(inv.get('alt_port_services', []))} alt-port service(s), "
+                   f"{len(inv.get('exposed_services', []))} framework/debug endpoint(s) ({crit_exposed} critical), "
+                   f"{len(inv['sensitive_live_paths'])} owner-hidden live path(s), "
+                   f"{len(inv['wayback_live'])} live archived URL(s).")
+        inv["summary"] = summary
+        _triage = "Triage: "
+        if crit_exposed:
+            _triage += "CRITICAL framework/debug endpoints (heapdump/.git/.env/api-docs) FIRST, then "
+        if inv.get("alt_port_services"):
+            _triage += "alt-port services (unauth DB/dashboard = often critical), then "
+        _triage += ("owner-hidden live paths, then live hosts by title/status. "
+                    "Run probe_urls / map_surface / js_miner next to go deeper.")
+        inv["note"] = (("Recon STOPPED early (Stop pressed) — partial results below. " if cancelled else "") + summary + " " + _triage)
+        inv["status"] = "cancelled" if cancelled else "success"
+        if cancelled:
+            inv["cancelled"] = True
+        if emit and hasattr(emit, "success"):
+            try:
+                emit.success(f"[■] recon stopped — partial: {summary}" if cancelled else f"[✓] recon complete — {summary}")
+            except Exception:
+                pass
+        return inv
+
     apex = str(args.get("domain") or target.name).strip()
     if apex.startswith(("http://", "https://")):
         apex = _urlparse(apex).netloc.split(":")[0]
@@ -9883,6 +9917,8 @@ def _execute_recon_pipeline(args: Dict[str, Any], target: Target, emit: Any) -> 
         pass
     subs.add(apex)
     inv["subdomains"] = sorted(subs)
+    if _cancelled():
+        return _finalize(inv, cancelled=True)
 
     # 2. Resolve — which candidate names actually exist (stdlib fallback).
     _say(f"recon 2/8 — resolving {len(subs)} candidate host(s)")
@@ -9898,6 +9934,8 @@ def _execute_recon_pipeline(args: Dict[str, Any], target: Target, emit: Any) -> 
     if not resolved_hosts:
         resolved_hosts = list(inv["subdomains"])
     inv["resolved_count"] = len(resolved_hosts)
+    if _cancelled():
+        return _finalize(inv, cancelled=True)
 
     # 3. Live web hosts — turn resolving names into an inventory of live
     #    services with status/title/tech (skipped entirely when passive_only).
@@ -9915,6 +9953,8 @@ def _execute_recon_pipeline(args: Dict[str, Any], target: Target, emit: Any) -> 
     #     ClickHouse / Prometheus / Jenkins / actuator sitting one port over.
     inv["alt_port_services"] = []
     if not passive_only:
+        if _cancelled():
+            return _finalize(inv, cancelled=True)
         _say(f"recon 4/8 — alt-port service scan ({len(resolved_hosts)} host(s))")
         try:
             ps = _execute_alt_port_scan({"hosts": resolved_hosts}, target, emit)
@@ -9980,6 +10020,9 @@ def _execute_recon_pipeline(args: Dict[str, Any], target: Target, emit: Any) -> 
             except Exception as e:
                 inv["steps"].append({"naabu_sweep_error": f"{type(e).__name__}: {e}"})
 
+    if _cancelled():
+        return _finalize(inv, cancelled=True)
+
     # 3c. FRAMEWORK / DEBUG ENDPOINTS — actuator heapdump, swagger, .git, wp-json,
     #     graphql, metrics on each live host. Each is a finding on its own.
     inv["exposed_services"] = []
@@ -9999,6 +10042,9 @@ def _execute_recon_pipeline(args: Dict[str, Any], target: Target, emit: Any) -> 
         except Exception as e:
             inv["steps"].append({"service_probe_error": f"{type(e).__name__}: {e}"})
 
+    if _cancelled():
+        return _finalize(inv, cancelled=True)
+
     # 4. The free, highest-signal starting points.
     _say("recon 6/8 — robots.txt / sitemap.xml / security.txt")
     try:
@@ -10008,6 +10054,9 @@ def _execute_recon_pipeline(args: Dict[str, Any], target: Target, emit: Any) -> 
             inv["sensitive_live_paths"].append({"url": h["url"], "status": h.get("status"), "source": "robots.txt"})
     except Exception:
         pass
+
+    if _cancelled():
+        return _finalize(inv, cancelled=True)
 
     # 5. Historical URLs + which are still live.
     _say("recon 7/8 — wayback archive + liveness")
@@ -10020,29 +10069,7 @@ def _execute_recon_pipeline(args: Dict[str, Any], target: Target, emit: Any) -> 
 
     # 6. Consolidate into a ranked inventory.
     _say("recon 8/8 — consolidating attack surface")
-    crit_exposed = sum(1 for e in inv.get("exposed_services", []) if e.get("critical"))
-    summary = (f"{len(inv['subdomains'])} subdomain(s), {inv['resolved_count']} resolved, "
-               f"{len(inv['live_hosts'])} live web host(s), "
-               f"{len(inv.get('alt_port_services', []))} alt-port service(s), "
-               f"{len(inv.get('exposed_services', []))} framework/debug endpoint(s) ({crit_exposed} critical), "
-               f"{len(inv['sensitive_live_paths'])} owner-hidden live path(s), "
-               f"{len(inv['wayback_live'])} live archived URL(s).")
-    inv["summary"] = summary
-    _triage = "Triage: "
-    if crit_exposed:
-        _triage += "CRITICAL framework/debug endpoints (heapdump/.git/.env/api-docs) FIRST, then "
-    if inv.get("alt_port_services"):
-        _triage += "alt-port services (unauth DB/dashboard = often critical), then "
-    _triage += ("owner-hidden live paths, then live hosts by title/status. "
-                "Run probe_urls / map_surface / js_miner next to go deeper.")
-    inv["note"] = summary + " " + _triage
-    inv["status"] = "success"
-    if emit and hasattr(emit, "success"):
-        try:
-            emit.success(f"[✓] recon complete — {summary}")
-        except Exception:
-            pass
-    return inv
+    return _finalize(inv)
 
 
 def _execute_profile(args: Dict[str, Any], target: Target, emit: Any) -> Dict[str, Any]:

@@ -21,7 +21,7 @@ from __future__ import annotations
 import itertools
 import queue
 import re
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 from hellhound.core.emit import PlainEmit
 
@@ -44,6 +44,23 @@ class GuiEmit(PlainEmit):
         # a reload; left False for free-text agent turns, whose narration is
         # routine chatter not worth persisting.
         self.persist_all_logs = False
+        # Marks this backend as having a live, in-place status line (the
+        # turn-status bar, fed by set_label). tool_shared's heartbeat checks
+        # this and RELABELS that one line with "<tool> still running (Ns)"
+        # instead of printing a brand-new scrollback line every tick — which
+        # was flooding the chat with "still running (2s)… (4s)…" spam.
+        self.live_status = True
+        # The server wires this to the turn's Stop flag. A running subprocess
+        # tool (recon/nuclei/ffuf/sqlmap) polls emit.cancelled() in its
+        # heartbeat loop and gets KILLED on Stop — like Ctrl-C — instead of
+        # ignoring Stop until its own timeout.
+        self._cancel_check: Optional[Callable[[], bool]] = None
+
+    def cancelled(self) -> bool:
+        try:
+            return bool(self._cancel_check and self._cancel_check())
+        except Exception:
+            return False
 
     def _push(self, event: Dict[str, Any]) -> None:
         self.events.put(event)

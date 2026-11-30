@@ -265,7 +265,9 @@ def _run_cmd_with_heartbeat(cmd, timeout: int, emit: Any, label: str,
                 # flooding this was supposed to have already fixed.
                 # Detect BOTH shapes: the wrapper (has .indicator) and a
                 # bare ThinkingIndicator passed directly as emit.
-                _live_indicator = isinstance(emit, ThinkingIndicator) or getattr(emit, "indicator", None) is not None
+                _live_indicator = (isinstance(emit, ThinkingIndicator)
+                                   or getattr(emit, "indicator", None) is not None
+                                   or getattr(emit, "live_status", False))  # GUI: set_label updates the turn-status bar in place
                 if emit and _live_indicator and hasattr(emit, "set_label"):
                     emit.set_label(f"{label} still running ({elapsed_s}s)")
                 elif emit and hasattr(emit, "info"):

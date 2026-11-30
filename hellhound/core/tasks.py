@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import os
+import shutil
 from pathlib import Path
 import re
 from typing import Dict, Any, List, Optional, Callable
@@ -448,6 +449,46 @@ def is_target_private(target_name: str) -> bool:
         return bool(prog) and is_program_private(prog)
     except Exception:
         return False
+
+
+def delete_target(target_name: str) -> Dict[str, Any]:
+    """Permanently remove a target: drop it from any program's membership list,
+    remove the program->target symlink, and delete its data directory under
+    ~/.beast/targets/. Refuses to delete the 'default' scratch target. Returns a
+    summary dict. Used by the GUI's target ✕ control to undo a wrongly-added
+    asset — the counterpart to attach_target_to_program()."""
+    safe = sanitize_target_name(target_name)
+    if not safe or safe == "default":
+        return {"status": "error", "error": "cannot_delete_default"}
+
+    removed_from: List[str] = []
+    # 1. Detach from every program that lists it, and drop the symlink.
+    for prog in list_programs():
+        record = load_program(prog)
+        if not record:
+            continue
+        tgts = record.get("targets", []) or []
+        if target_name in tgts or safe in tgts:
+            record["targets"] = [t for t in tgts if t not in (target_name, safe)]
+            _save_program(record)
+            removed_from.append(prog)
+        for cand in {target_name, safe}:
+            link = os.path.join(get_program_path(prog), "targets", cand)
+            try:
+                if os.path.islink(link):
+                    os.unlink(link)
+            except Exception:
+                pass
+
+    # 2. Delete the target's own data directory (the real one, which the
+    #    program symlinks pointed at).
+    target_dir = os.path.join(_get_targets_dir(), safe)
+    existed = os.path.isdir(target_dir)
+    if existed:
+        shutil.rmtree(target_dir, ignore_errors=True)
+
+    return {"status": "success", "target": target_name,
+            "removed_from_programs": removed_from, "deleted": existed}
 
 
 def attach_target_to_program(target: Target, program_name: str) -> Target:

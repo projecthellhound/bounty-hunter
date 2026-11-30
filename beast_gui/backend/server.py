@@ -487,6 +487,24 @@ def get_programs():
     return {"programs": out}
 
 
+@app.post("/api/targets/delete")
+async def delete_target_endpoint(payload: dict):
+    """Permanently remove a target (data dir + program membership) — the
+    sidebar's target ✕ control. Guards the 'default' scratch target and,
+    defensively, private targets (which the GUI never lists anyway)."""
+    from hellhound.core.tasks import delete_target, is_target_private
+    name = str(payload.get("target", "")).strip()
+    if not name or name == "default":
+        return JSONResponse({"status": "error", "error": "invalid_target"}, status_code=400)
+    try:
+        if is_target_private(name):
+            return JSONResponse({"status": "error", "error": "refuse_private"}, status_code=400)
+        result = delete_target(name)
+    except Exception as exc:
+        return JSONResponse({"status": "error", "error": str(exc)}, status_code=500)
+    return result
+
+
 @app.get("/api/findings")
 def get_findings(target: str = "", program: str = ""):
     if program:
@@ -954,6 +972,13 @@ async def ws_endpoint(ws: WebSocket):
     gui_emit = GuiEmit()
     stop = asyncio.Event()
     cancel_turn = threading.Event()  # set by "stop_turn"; polled via cancel_check
+    # Let tools reach the Stop flag through the emit (emit.cancelled()), so a
+    # running subprocess (recon/nuclei/ffuf) is KILLED on Stop, not just the
+    # orchestrator loop broken at the next boundary.
+    gui_emit._cancel_check = cancel_turn.is_set
+    turn_task: Optional[asyncio.Task] = None  # the in-flight run_turn(), so the
+    # receive loop keeps reading (and can act on "stop_turn") WHILE a turn runs
+    # instead of being blocked awaiting it.
 
     def get_active_target():
         return active_target_name
@@ -1123,12 +1148,26 @@ async def ws_endpoint(ws: WebSocket):
                                 "auto_continue": bool(getattr(agent, "_last_turn_auto_continue", False)) and not _stopped})
             await _send_findings()
 
+    def _on_turn_done(task: asyncio.Task) -> None:
+        # Surface a crash in the backgrounded turn (run_turn handles agent
+        # errors itself; this catches anything else) instead of asyncio
+        # silently swallowing it as an unretrieved task exception.
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc:
+            import traceback
+            traceback.print_exception(type(exc), exc, exc.__traceback__)
+
     try:
         while True:
             msg = await ws.receive_json()
             mtype = msg.get("type")
             if mtype == "message":
-                await run_turn(str(msg.get("text", "")))
+                if turn_task and not turn_task.done():
+                    continue  # a turn is already running (send is disabled while busy) — ignore
+                turn_task = asyncio.create_task(run_turn(str(msg.get("text", ""))))
+                turn_task.add_done_callback(_on_turn_done)
             elif mtype == "switch_target":
                 # Attach (or detach, name="") a target to the CURRENT chat — the
                 # conversation stays; only its scope changes.
@@ -1235,11 +1274,14 @@ async def ws_endpoint(ws: WebSocket):
                 # Re-run the LAST user turn: rewind transcript + model memory to
                 # just before it, then run it again for a fresh answer. The client
                 # updates its own view optimistically, so no chat_history repaint.
+                if turn_task and not turn_task.done():
+                    continue
                 n_users = len([1 for e in active_entries if isinstance(e, dict) and e.get("logKind") == "user_echo"])
                 if n_users:
                     orig = _truncate_to_user_turn(n_users - 1)
                     if orig:
-                        await run_turn(orig)
+                        turn_task = asyncio.create_task(run_turn(orig))
+                        turn_task.add_done_callback(_on_turn_done)
             elif mtype == "edit_resend":
                 # Edit the k-th user message and resend — forks the chat from there:
                 # everything after that message is discarded, then the edited text runs.
@@ -1248,11 +1290,19 @@ async def ws_endpoint(ws: WebSocket):
                 except Exception:
                     k = -1
                 new_text = str(msg.get("text", "")).strip()
+                if turn_task and not turn_task.done():
+                    continue
                 if k >= 0 and new_text and _truncate_to_user_turn(k) is not None:
-                    await run_turn(new_text)
+                    turn_task = asyncio.create_task(run_turn(new_text))
+                    turn_task.add_done_callback(_on_turn_done)
     except WebSocketDisconnect:
         pass
     finally:
+        # Wind down an in-flight turn so its worker thread stops and the task
+        # doesn't dangle after the socket is gone.
+        cancel_turn.set()
+        if turn_task and not turn_task.done():
+            turn_task.cancel()
         _save_session(active_session)
         stop.set()
         gui_emit.events.put({"type": "_stop"})

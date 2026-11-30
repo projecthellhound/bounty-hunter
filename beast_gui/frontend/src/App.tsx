@@ -549,6 +549,22 @@ export default function App() {
     setUserScrolled(false);
   }, []);
 
+  // Permanently remove a target (its data + program membership). If it's the
+  // one the current chat is on, detach the chat first. Re-requesting the target
+  // list triggers the programs refresh (the effect keyed on `targets`).
+  const deleteTarget = useCallback((name: string) => {
+    fetch(`${API}/api/targets/delete`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target: name }),
+    })
+      .then((r) => r.json())
+      .then(() => {
+        if (name === activeTarget) wsRef.current?.send(JSON.stringify({ type: "switch_target", target: "" }));
+        wsRef.current?.send(JSON.stringify({ type: "list_targets" }));
+      })
+      .catch(() => {});
+  }, [activeTarget]);
+
   // Clicking a program (rather than one of its targets) broadens the
   // Findings/Knowledge-Graph view to the whole engagement, while chat still
   // necessarily talks to one concrete target's Agent — there's no merged
@@ -1033,9 +1049,7 @@ export default function App() {
                         </div>
                       )}
                       {!collapsed && mine.map((t) => (
-                        <button key={t} className={`target nested ${t === activeTarget ? "active" : ""}`} onClick={() => switchTarget(t)} title={t}>
-                          <span className="target-dot" /><span className="target-name">{t}</span>
-                        </button>
+                        <TargetRow key={t} name={t} label={t} nested active={t === activeTarget} onSelect={switchTarget} onDelete={deleteTarget} />
                       ))}
                     </div>
                   );
@@ -1047,11 +1061,7 @@ export default function App() {
                 const looseEls = [...byApex.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([apex, subs]) => {
                   if (subs.length === 1) {
                     const t = subs[0];
-                    return (
-                      <button key={t} className={`target ${t === activeTarget ? "active" : ""}`} onClick={() => switchTarget(t)}>
-                        <span className="target-dot" /><span className="target-name">{t}</span>
-                      </button>
-                    );
+                    return <TargetRow key={t} name={t} label={t} active={t === activeTarget} onSelect={switchTarget} onDelete={deleteTarget} />;
                   }
                   const key = `apex:${apex}`;
                   const collapsed = collapsedPrograms.has(key);
@@ -1062,9 +1072,7 @@ export default function App() {
                         <span className="program-name" title={`${subs.length} hosts under ${apex}`}>{apex}</span>
                       </div>
                       {!collapsed && [...subs].sort(byHost).map((t) => (
-                        <button key={t} className={`target nested ${t === activeTarget ? "active" : ""}`} onClick={() => switchTarget(t)} title={t}>
-                          <span className="target-dot" /><span className="target-name">{subLabel(t, apex)}</span>
-                        </button>
+                        <TargetRow key={t} name={t} label={subLabel(t, apex)} nested active={t === activeTarget} onSelect={switchTarget} onDelete={deleteTarget} />
                       ))}
                     </div>
                   );
@@ -1542,6 +1550,30 @@ function EntryRow({ entry, isLastAssistant, userIndex, onRegenerate, onEdit }: {
     return <div className="line section">{entry.text}</div>;
   }
   return <div className={`line ${entry.logKind}`}>{entry.text}</div>;
+}
+
+function TargetRow({ name, label, nested, active, onSelect, onDelete }: {
+  name: string; label: string; nested?: boolean; active: boolean;
+  onSelect: (n: string) => void; onDelete: (n: string) => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  if (confirming) {
+    return (
+      <div className={`target-row confirming ${nested ? "nested" : ""}`}>
+        <span className="target-confirm-label" title={name}>Remove {label}?</span>
+        <button className="target-confirm-yes" onClick={(e) => { e.stopPropagation(); setConfirming(false); onDelete(name); }}>Remove</button>
+        <button className="target-confirm-no" onClick={(e) => { e.stopPropagation(); setConfirming(false); }}>Cancel</button>
+      </div>
+    );
+  }
+  return (
+    <div className={`target-row ${nested ? "nested" : ""} ${active ? "active" : ""}`}>
+      <button className={`target ${nested ? "nested" : ""} ${active ? "active" : ""}`} onClick={() => onSelect(name)} title={name}>
+        <span className="target-dot" /><span className="target-name">{label}</span>
+      </button>
+      <button className="target-del" title="Remove this target" onClick={(e) => { e.stopPropagation(); setConfirming(true); }}>✕</button>
+    </div>
+  );
 }
 
 function ToolCardView({ card }: { card: ToolCard }) {
