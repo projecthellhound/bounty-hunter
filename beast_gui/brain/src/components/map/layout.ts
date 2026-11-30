@@ -8,6 +8,7 @@
 //   strips        beyond that, every report as a dot, in a strip per weakness
 //   bezel         an arc outside each class's strips, which its name hangs off
 import type { Graph, Leaf } from "@/lib/db";
+import { PAYLOADS } from "@/lib/payloads";
 
 export const GOLD = 2.39996323;
 export const TAU = Math.PI * 2;
@@ -41,12 +42,12 @@ const DOMAIN_PK = 0.42;           // subdomain dots sit this much closer togethe
 const BANDS = ["Validated", "High confidence", "Exploratory", "Noted", "Didn't pan out"];
 /** A strip with more dots than this stays a strip when opened: a disc of that many dots would not fit or draw smoothly. */
 const FLAT_OVER = 3000;
-export type Lens = "classes" | "programs" | "cves";
+export type Lens = "classes" | "programs" | "cves" | "payloads";
 export type CNode = {
   k: "cls"; id: string; name: string; count: number; bounty: number; tag: string;
   // Which dial it is on: vulnerabilities; the Programs index (a "class" is a letter) or a letter's own dial (a program);
   // the CVE index (a year) or a year's own dial (a month).
-  dial: "v" | "c" | "y" | "p" | "s";
+  dial: "v" | "c" | "y" | "p" | "s" | "pl";
   short?: string;                                  // what is written inside its node, when that is not its id ("24", "Mar")
   hot?: number;                                    // on the CVE dials: how many of its CVEs are exploited in the wild
   prog?: PNode;                                    // on a letter's dial: the program this hub stands for
@@ -94,6 +95,7 @@ export type Model = {
   cveTotal: number; cveHot: number;                // how many CVEs are registered, and how many are exploited in the wild
   core: XNode[]; bunches: Map<CNode, { at: number; r: number }>; // the exploited CVEs inside the CVE index (they arrive when that view first opens), and where each year's bunch hangs
   programs: Dial;                                  // the Programs index; each of its letters carries its own dial in `sub`
+  payloads: Dial;                                  // the Payloads lens: a hub per vuln class, each a small cluster of its copy-ready probes
   orbits: { r: number; n: number }[];              // the rings of logos inside the index: radius, and how many logos ride each
   gap: number;                                     // half the angular gap between two classes
 };
@@ -351,7 +353,23 @@ export function build(graph: Graph): Model {
   }
 
   const cveTotal = sum(cve.classes.map((c) => c.count)), cveHot = sum(cve.classes.map((c) => c.hot || 0));
-  return { classes, weaks, links, progs, rb, gap, cve, ring, cveTotal, cveHot, core: [], bunches: new Map(), programs, orbits };
+  // 10. The Payloads lens: one hub per vuln class (from the curated payload
+  // book), each a small cluster of dots — one per copy-ready probe. The real
+  // content lives in the side panel; here the dial just gives each class a
+  // reachable hub, matching how SKILLS/LESSONS read.
+  const plGroups: Group[] = PAYLOADS.map((g) => ({
+    id: g.id, name: g.name, count: g.items.length, bounty: 0,
+    weaknesses: [{ name: g.name, count: g.items.length, bounty: 0, plain: true, sev: "2".repeat(Math.max(1, g.items.length)) }],
+  }));
+  const pld = placeDial(plGroups, GEO_V, "pl", (n) => 9 + Math.sqrt(n) * 1.1, false);
+  const payloads: Dial = { classes: pld.classes, weaks: pld.weaks, links: [], rb: Math.max(GEO_V.R0 + 60, ...pld.classes.map((c) => c.tip)) + 20, gap: pld.gap, geo: GEO_V, kind: "pl" };
+  for (const c of payloads.classes) c.bz = payloads.rb;
+  // There are no report "leaves" behind a payload strip — the probes live in
+  // the side panel — so mark them loaded up front; this keeps the map from
+  // firing /api/leaves fetches when a payload hub or strip is opened.
+  for (const w of payloads.weaks) w.loaded = true;
+
+  return { classes, weaks, links, progs, rb, gap, cve, ring, cveTotal, cveHot, core: [], bunches: new Map(), programs, payloads, orbits };
 }
 
 /**

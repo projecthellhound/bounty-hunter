@@ -36,10 +36,10 @@ export function startMap(cv: HTMLCanvasElement, svg: SVGSVGElement, model: Model
   let { classes, weaks, links, rb, gap } = vuln, G: Geo = GEO_V, kind: Dial["kind"] = "v", isCve = false, isIndex = false, isProg = false, noun = "report";
   let maxLink = Math.max(1, ...links.map((l) => l.n));
   const setDial = () => {
-    const lens = refs.lens.current, d = lens === "cves" ? refs.focus.current.group?.sub ?? model.cve : lens === "programs" ? refs.focus.current.group?.sub ?? model.programs : vuln;
+    const lens = refs.lens.current, d = lens === "payloads" ? model.payloads : lens === "cves" ? refs.focus.current.group?.sub ?? model.cve : lens === "programs" ? refs.focus.current.group?.sub ?? model.programs : vuln;
     if (d.classes === classes) return;
     ({ classes, weaks, links, rb, gap } = d); G = d.geo; kind = d.kind; isCve = kind === "c" || kind === "y"; isIndex = kind === "p" || kind === "y"; isProg = kind === "s";
-    noun = isCve ? "lesson" : "report";
+    noun = isCve ? "lesson" : kind === "pl" ? "payload" : "report";
     maxLink = Math.max(1, ...links.map((l) => l.n));
   };
   let ringSpin = 0, ringNow: { c: RNode; x: number; y: number }[] = [];

@@ -400,3 +400,12 @@ a.jump { display: block; text-decoration: none; }
 .quiet:hover { background: var(--line); color: var(--ink); }
 .hot { font-style: normal; color: var(--red); font-size: .75rem; }
 .stat b.red { color: var(--red); }
+
+/* Payloads lens side panel: copy-ready probe rows. */
+.payRow { background: var(--raise); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; margin: 0 0 7px; }
+.payMeta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.payLabel { font-size: .72rem; color: var(--ink); font-weight: 600; }
+.payCopy { flex: none; padding: 2px 10px; border: 1px solid var(--line); border-radius: 5px; color: var(--dim); font-size: .66rem; transition: border-color .12s, color .12s; }
+.payCopy:hover { border-color: var(--hot); color: var(--ink); }
+.payCode { display: block; overflow-x: auto; white-space: pre; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 7px 9px; color: var(--ink); font-size: .72rem; font-family: var(--font-mono), ui-monospace, monospace; }
+.payNote { display: block; margin-top: 5px; font-size: .66rem; color: var(--dim); }

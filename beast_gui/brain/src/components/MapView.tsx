@@ -10,6 +10,7 @@ import { CVE_DOTS, NONE, SURFACE_DOTS, build, ensureDisc, placeCore } from "./ma
 import type { Focus, Lens, Model, Node, WNode } from "./map/layout";
 import { namesPerPage, startMap } from "./map/renderer";
 import { SITE } from "@/lib/site";
+import { payloadGroup } from "@/lib/payloads";
 import Find from "./Find";
 import Mark from "./Mark";
 import CveList from "./CveList";
@@ -96,7 +97,7 @@ export default function MapView({ graph, viewer = null, needsKey = false }: { gr
     if (f.weak !== focusRef.current.weak) { colPageRef.current = 0; setColPageState(0); }
     // Each kind of thing lives in its own view.
     const home = !n || n.k === "prog" ? null : n.k === "cls" ? n : n.k === "weak" ? n.cls : n.w.cls;
-    const l: Lens = view ?? (!n ? here : home ? (home.dial === "c" || home.dial === "y" ? "cves" : home.dial === "v" ? "classes" : "programs") : here === "cves" ? "programs" : here);
+    const l: Lens = view ?? (!n ? here : home ? (home.dial === "c" || home.dial === "y" ? "cves" : home.dial === "pl" ? "payloads" : home.dial === "v" ? "classes" : "programs") : here === "cves" ? "programs" : here);
     lensRef.current = l; setLensState(l);
     focusRef.current = f; setFocusState(f); setIndex(null);
     syncUrl(f, l);
@@ -233,7 +234,7 @@ export default function MapView({ graph, viewer = null, needsKey = false }: { gr
 
   const { group, cls, weak, leaf, prog } = focus;
   const active = !!(cls || prog || group);
-  const onCves = lens === "cves", onProg = lens === "programs", onVuln = lens === "classes";
+  const onCves = lens === "cves", onProg = lens === "programs", onVuln = lens === "classes", onPayloads = lens === "payloads";
   // How many CVEs fall in each band, all years together.
   const cveBands = useMemo(() => [0, 1, 2, 3, 4].map((b) => graph.cveYears.reduce((t, y) => t + y.months.reduce((u, m) => u + m[b], 0), 0)), [graph]);
   const here = cls?.prog ?? null; // the program that is open, in the Programs view
@@ -289,17 +290,17 @@ export default function MapView({ graph, viewer = null, needsKey = false }: { gr
                 <span className={s.lensTitle}>LESSONS</span>
               </button>
               <div className={s.lensDivider} />
-              <a className={s.lensTab} href="/payloads">
+              <button className={`${s.lensTab} ${onPayloads ? s.lensTabActive : ""}`} onClick={() => setLens("payloads")}>
                 <span className={s.lensDot} />
                 <span className={s.lensTitle}>PAYLOADS</span>
-              </a>
+              </button>
             </div>
           )}
           {(active || index) && (
             <div className={s.activeCrumbCard}>
               <button className={s.backPill} onClick={() => (index ? setIndex(null) : stepOut())}>
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" suppressHydrationWarning><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
-                <span>{onProg ? "TARGETS" : lens === "cves" ? "LESSONS" : "SKILLS"}</span>
+                <span>{onProg ? "TARGETS" : lens === "cves" ? "LESSONS" : onPayloads ? "PAYLOADS" : "SKILLS"}</span>
               </button>
               {group && (<><span className={s.crumbSep}>/</span>{cls ? <button className={s.crumbLink} onClick={() => setFocus(group)}>{group.id}</button> : <b className={s.crumbActive}>{group.id}</b>}</>)}
               {prog && (<><span className={s.crumbSep}>/</span><b className={s.crumbActive}>{prog.name}</b></>)}
@@ -579,6 +580,29 @@ export default function MapView({ graph, viewer = null, needsKey = false }: { gr
             <a href={`/report/${leaf.d[0]}`} rel="noreferrer">Open Full Methodology Guide</a>
           </p>
         </>)}
+        {onPayloads && cls && (() => {
+          const g = payloadGroup(cls.id);
+          if (!g) return null;
+          return (<>
+            <p className={s.tag}>Payloads · {g.id}</p>
+            <h2>{g.name}</h2>
+            <p className={s.figure}>{plural(g.items.length, "copy-ready probe")}</p>
+            <p className={s.note}>{g.blurb} For your authorised targets only.</p>
+            {g.items.map((it, i) => {
+              const key = `pl:${g.id}:${i}`;
+              return (
+                <div key={key} className={s.payRow}>
+                  <div className={s.payMeta}>
+                    <span className={s.payLabel}>{it.label}</span>
+                    <button className={s.payCopy} onClick={() => copy(key, it.code)}>{copied === key ? "Copied" : "Copy"}</button>
+                  </div>
+                  <code className={s.payCode}>{it.code}</code>
+                  {it.note && <span className={s.payNote}>{it.note}</span>}
+                </div>
+              );
+            })}
+          </>);
+        })()}
       </aside>
 
       {connecting && (
