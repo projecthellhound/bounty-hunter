@@ -29,7 +29,12 @@ MODULE_RISK_MAP = {
     "hydra": ["no-brute-force", "no-dos", "no-rate-limit-testing", "no-automated-scanners"],
     "subbrute": ["no-brute-force", "no-dos", "no-automated-scanners"],
     "fuzzhunter": ["no-fuzzing", "no-dos", "no-automated-scanners"],
-    "exmap": ["no-active-exploitation"],
+    # exmap (cve_map) is NOT gated: it maps already-fingerprinted versions to
+    # CVEs via NVD + local ExploitDB/Metasploit search and sends ZERO packets to
+    # the target. It's passive intel (same class as subfinder/wayback), not
+    # active exploitation, so it stays allowed even under 'no active
+    # exploitation / PoC-only' RoE — knowing a version is vulnerable is recon,
+    # not exploiting it.
     "bypass403": ["no-automated-scanners"],
     # nuclei -dast sends real payloads against every live param-bearing URL
     # it's handed — same risk class as fuzzhunter/hydra, not a passive lookup.

@@ -5291,6 +5291,101 @@ def _execute_wafbuster(args: Dict[str, Any], target: Target, emit: Any) -> Dict[
         return {"url": url, "error": f"WAF check error: {e}"}
 
 
+def _execute_exmap(args: Dict[str, Any], target: Target, emit: Any) -> Dict[str, Any]:
+    """Version -> known-CVE mapper. Takes the tech already fingerprinted on the
+    target (httpx / wafbuster / spider), and for every component that carries a
+    version looks up matching CVEs from NVD and cross-references the LOCAL
+    exploit DBs — `searchsploit` (ExploitDB, always) and optionally
+    `msfconsole` (Metasploit module search) — to flag which CVEs are
+    *weaponized* (public exploit / MSF module exists). Pure intel: it never
+    sends a packet to the target, so it's safe even under 'no active
+    exploitation' RoE. Was fully built but never wired to a tool until now."""
+    from hellhound.core.engine import HellhoundEngine
+
+    # Tech list: an explicit arg wins; otherwise use everything fingerprinted
+    # so far (target.state["technologies"] is the canonical bucket httpx /
+    # wafbuster feed, e.g. "nginx/1.18.0", "Apache 2.4.41", "jQuery 3.4.1").
+    techs: List[str] = []
+    explicit = args.get("tech_stack")
+    if isinstance(explicit, str):
+        techs = [t.strip() for t in re.split(r"[,\n]+", explicit) if t.strip()]
+    elif isinstance(explicit, list):
+        techs = [str(t).strip() for t in explicit if str(t).strip()]
+    if not techs and hasattr(target, "state") and isinstance(target.state, dict):
+        techs = [str(t) for t in (target.state.get("technologies") or []) if t]
+
+    if not techs:
+        return {
+            "status": "no_tech",
+            "note": "cve_map needs at least one fingerprinted technology (ideally with a version). "
+                    "Run httpx / wafbuster / spider first to fingerprint the stack, then call cve_map again.",
+        }
+
+    # ExploitDB/MSF are suppressed for version-less components (too noisy), so
+    # warn — don't block — when nothing carries a version.
+    has_version = any(re.search(r"\d+\.\d+", t) for t in techs)
+
+    spider_intel = _effective_spider_intel(target)
+    spider_intel["tech_stack"] = techs
+
+    cfg = load_config()
+    tool_keys = cfg.get("tool_api_keys", {}) if isinstance(cfg.get("tool_api_keys"), dict) else {}
+    api_keys = cfg.get("api_keys", {}) if isinstance(cfg.get("api_keys"), dict) else {}
+    nvd_key = tool_keys.get("nvd") or api_keys.get("nvd") or os.environ.get("NVD_API_KEY", "")
+
+    opts = {
+        "spider_intel": spider_intel,
+        "nvd_api_key": nvd_key,
+        # msfconsole startup is ~10-30s PER component, so it's opt-in; searchsploit
+        # (fast, local) runs unconditionally and covers weaponization for most
+        # web tech. The model can pass use_msf=true for Metasploit correlation.
+        "use_msf": bool(args.get("use_msf", False)),
+        "min_evidence": int(args.get("min_evidence", 40)),
+    }
+    opts.update(_target_auth_options(target))
+
+    engine = HellhoundEngine()
+    try:
+        res = engine.run_single("exmap", target.name, options=opts, emit=emit)
+    except Exception as e:
+        return {"error": f"cve_map error: {e}"}
+
+    intel = res.get("intel", {}) if isinstance(res, dict) else {}
+    cves = intel.get("cves", []) or []
+    exploits = intel.get("exploits", []) or []
+    msf = intel.get("metasploit_modules", []) or []
+
+    # Persist CVE intel so generate_hypotheses / loot can see it later.
+    try:
+        if cves and hasattr(target, "state") and isinstance(target.state, dict):
+            existing = {c.get("id") for c in (target.state.get("cves") or []) if isinstance(c, dict)}
+            fresh = [c for c in cves if isinstance(c, dict) and c.get("id") not in existing]
+            if fresh:
+                target.state.setdefault("cves", []).extend(fresh)
+                weap = len([c for c in fresh if c.get("weaponized")])
+                _record_timeline(target, f"Exmap mapped {len(fresh)} CVE(s) to fingerprinted tech ({weap} weaponized).")
+                save_target(target)
+    except Exception:
+        pass  # best-effort persistence; never break the CVE result over it
+
+    summary: Dict[str, Any] = {
+        "status": "success",
+        "cves_found": len(cves),
+        "weaponized": len([c for c in cves if isinstance(c, dict) and c.get("weaponized")]),
+        "exploitdb_hits": len(exploits),
+        "metasploit_modules": msf[:20],
+        "risk_score": intel.get("risk_score", 0),
+        "tools_available": intel.get("tools_available", {}),
+        "cves": cves[:25],
+        "exploits": exploits[:25],
+    }
+    if not has_version:
+        summary["note"] = ("No versioned tech was available — ExploitDB/MSF lookups were skipped "
+                           "(too noisy without a version). Fingerprint versions (httpx/wafbuster) "
+                           "for weaponized CVE mapping.")
+    return summary
+
+
 def _execute_surface_auditor(args: Dict[str, Any], target: Target, emit: Any) -> Dict[str, Any]:
     from hellhound.core.engine import HellhoundEngine
     url = args.get("url") or target.name
@@ -11968,6 +12063,28 @@ TOOL_REGISTRY: Dict[str, ToolSpec] = {
             "required": ["url"]
         },
         executor=_execute_wafbuster
+    ),
+    "cve_map": ToolSpec(
+        name="cve_map",
+        description=(
+            "Map the target's FINGERPRINTED technologies (with versions) to known CVEs and flag which are "
+            "WEAPONIZED. For each versioned component it queries NVD for matching CVEs and cross-references the "
+            "local exploit DBs — searchsploit/ExploitDB (always) and optionally Metasploit (set use_msf=true) — "
+            "so you learn not just 'this version has CVEs' but 'a public exploit / MSF module exists for it'. "
+            "Pure intel — sends NOTHING to the target (safe under 'no active exploitation' RoE). "
+            "Run httpx/wafbuster/spider FIRST so there's a versioned stack to map; by default it maps every "
+            "technology already fingerprinted on the target, or pass tech_stack to override."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "tech_stack": {"type": "string", "description": "Optional: comma-separated 'name version' list to map instead of the target's fingerprinted tech (e.g. 'nginx 1.18.0, jQuery 3.4.1'). Omit to use everything already fingerprinted."},
+                "use_msf": {"type": "boolean", "description": "Also search Metasploit modules (type:exploit) for each component. Slower (~10-30s/component) and needs msfconsole installed. Default false; searchsploit runs regardless."},
+                "min_evidence": {"type": "integer", "description": "Minimum evidence score 0-100 for a CVE to be confirmed vs. suppressed. Default 40."}
+            },
+            "required": []
+        },
+        executor=_execute_exmap
     ),
     "surface_auditor": ToolSpec(
         name="surface_auditor",
