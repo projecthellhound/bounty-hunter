@@ -152,6 +152,24 @@ export default function MapView({ graph, viewer = null, needsKey = false }: { gr
     return () => { live = false; };
   }, [lens, model]);
 
+  // Payloads lens: when a class hub is focused, try to pull a VAST live list for
+  // it (/api/payloads -> PayloadsAllTheThings/payloadbox/SecLists) to augment the
+  // hand-curated essentials. If the network is unreachable or the class has no
+  // live source, livePayloads stays empty and the panel just shows the built-in
+  // set — nothing heavy is kept on disk.
+  const [livePayloads, setLivePayloads] = useState<{ id: string; items: string[]; source: string | null; loading: boolean }>({ id: "", items: [], source: null, loading: false });
+  useEffect(() => {
+    const id = lens === "payloads" && focus.cls ? focus.cls.id : "";
+    if (!id) { setLivePayloads({ id: "", items: [], source: null, loading: false }); return; }
+    let live = true;
+    setLivePayloads({ id, items: [], source: null, loading: true });
+    fetch(`/api/payloads?class=${encodeURIComponent(id)}`)
+      .then((r) => r.json())
+      .then((d) => { if (live) setLivePayloads({ id, items: Array.isArray(d.items) ? d.items : [], source: d.source || null, loading: false }); })
+      .catch(() => { if (live) setLivePayloads({ id, items: [], source: null, loading: false }); });
+    return () => { live = false; };
+  }, [lens, focus.cls]);
+
   // A program open on the dial: find which dots are its reports.
   useEffect(() => {
     footprint.current = new Map();
@@ -601,6 +619,20 @@ export default function MapView({ graph, viewer = null, needsKey = false }: { gr
                 </div>
               );
             })}
+            {livePayloads.id === g.id && livePayloads.loading && <p className={s.payMore}>Fetching more payloads…</p>}
+            {livePayloads.id === g.id && !livePayloads.loading && livePayloads.items.length > 0 && (<>
+              <h3 className={s.payMoreHead}>+{livePayloads.items.length} live <span className={s.paySrc}>{livePayloads.source}</span></h3>
+              {livePayloads.items.slice(0, 200).map((code, i) => {
+                const key = `live:${g.id}:${i}`;
+                return (
+                  <div key={key} className={s.payLive}>
+                    <code className={s.payCode}>{code}</code>
+                    <button className={s.payCopy} onClick={() => copy(key, code)}>{copied === key ? "Copied" : "Copy"}</button>
+                  </div>
+                );
+              })}
+              {livePayloads.items.length > 200 && <p className={s.payMore}>Showing first 200 of {livePayloads.items.length}.</p>}
+            </>)}
           </>);
         })()}
       </aside>

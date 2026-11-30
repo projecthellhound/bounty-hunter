@@ -409,3 +409,10 @@ a.jump { display: block; text-decoration: none; }
 .payCopy:hover { border-color: var(--hot); color: var(--ink); }
 .payCode { display: block; overflow-x: auto; white-space: pre; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 7px 9px; color: var(--ink); font-size: .72rem; font-family: var(--font-mono), ui-monospace, monospace; }
 .payNote { display: block; margin-top: 5px; font-size: .66rem; color: var(--dim); }
+
+/* Payloads lens — live (network-fetched) rows, denser than the curated cards. */
+.payMoreHead { font-size: .72rem; margin: 14px 0 7px; color: var(--ink); display: flex; align-items: baseline; gap: 8px; }
+.paySrc { color: var(--dim); font-size: .62rem; font-weight: 400; }
+.payMore { font-size: .66rem; color: var(--dim); margin: 6px 0; }
+.payLive { display: flex; align-items: stretch; gap: 6px; margin: 0 0 5px; }
+.payLive .payCode { flex: 1; min-width: 0; }
