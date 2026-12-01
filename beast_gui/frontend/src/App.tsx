@@ -347,6 +347,7 @@ export default function App() {
   const [rightW, setRightW] = useState<number>(() => { const v = Number(LS.get("beast.rightW")); return v >= 240 && v <= 560 ? v : 324; });
   const [resizing, setResizing] = useState<null | "left" | "right">(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [corsOpen, setCorsOpen] = useState(false);
   const [report, setReport] = useState<{ title: string; file: string; target: string } | null>(null);
   const [userScrolled, setUserScrolled] = useState(false);
   const [commands, setCommands] = useState<CommandMeta[]>([]);
@@ -1312,6 +1313,10 @@ export default function App() {
                 Rules{rulesRaw ? " ✓" : ""}
               </button>
             )}
+            <button className="tb-attach-btn" title="CORS tester — probe a URL for cross-origin misconfig (like Burp Repeater)" onClick={() => setCorsOpen(true)}>
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 2.5 15 0 18M12 3c-2.5 2.5-2.5 15 0 18"/></svg>
+              CORS
+            </button>
             <button className={`tb-find-btn ${findOpen ? "active" : ""}`} title="Find in this chat (Ctrl+Shift+F)"
               onClick={() => setFindOpen((v) => !v)}>
               <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" strokeWidth="2"/><path stroke="currentColor" strokeWidth="2" strokeLinecap="round" d="M21 21l-4-4"/></svg>
@@ -1627,6 +1632,7 @@ export default function App() {
       </aside>
 
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+      {corsOpen && <CorsTesterModal initialUrl={hasTarget ? `https://${activeTarget}/` : ""} onClose={() => setCorsOpen(false)} />}
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
       {report && (
         <ReportModal
@@ -1924,6 +1930,90 @@ function ShortcutsModal({ onClose }: { onClose: () => void }) {
               ))}
             </div>
           ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface CorsResult {
+  request: { url: string; origin: string; method: string; credentials: boolean };
+  response: { status: number; acao: string | null; acac: string | null; acam: string | null; vary: string | null };
+  verdict: { vulnerable: boolean; severity: string; reason: string };
+}
+
+function CorsTesterModal({ initialUrl, onClose }: { initialUrl: string; onClose: () => void }) {
+  const [url, setUrl] = useState(initialUrl);
+  const [origin, setOrigin] = useState("https://beast-cors-poc.evil.example");
+  const [method, setMethod] = useState("GET");
+  const [creds, setCreds] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [server, setServer] = useState<CorsResult | null>(null);
+  const [serverErr, setServerErr] = useState("");
+  const [live, setLive] = useState<{ ok: boolean; note: string } | null>(null);
+  const [liveBusy, setLiveBusy] = useState(false);
+
+  const runServer = async () => {
+    setBusy(true); setServerErr(""); setServer(null);
+    try {
+      const r = await fetch(`${API}/api/cors-test`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: url.trim(), origin: origin.trim(), method, credentials: creds }) });
+      const d = await r.json();
+      if (d.status === "success") setServer(d); else setServerErr(d.error || "probe failed");
+    } catch (e: any) { setServerErr(String(e?.message || e)); }
+    finally { setBusy(false); }
+  };
+  // Real cross-origin fetch from THIS GUI's origin — the authentic browser demo.
+  const runLive = async () => {
+    setLiveBusy(true); setLive(null);
+    try {
+      const res = await fetch(url.trim(), { method, credentials: creds ? "include" : "omit", mode: "cors" });
+      const body = await res.text();
+      setLive({ ok: true, note: `Browser ALLOWED the cross-origin read from ${location.origin} → HTTP ${res.status}, ${body.length} bytes readable. The target reflects an arbitrary origin, so this CORS is genuinely exploitable from any site.` });
+    } catch (e: any) {
+      setLive({ ok: false, note: `Browser BLOCKED the cross-origin read (${e?.message || "CORS error"}). The target does NOT permit ${location.origin}, so it's not exploitable cross-site from an arbitrary origin.` });
+    } finally { setLiveBusy(false); }
+  };
+
+  const v = server?.verdict;
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal cors-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head"><span>CORS tester</span><button onClick={onClose}>✕</button></div>
+        <div className="modal-body">
+          <p className="settings-hint">Paste a URL and probe it for a cross-origin misconfiguration — no separate PoC file, no leaving the app. The <b>server probe</b> spoofs an arbitrary <code>Origin</code> (which a browser can't) and reads the CORS response headers; the <b>live browser test</b> fires a real cross-origin <code>fetch</code> from this app's own origin (<code>{location.origin}</code>).</p>
+          <div className="cors-form">
+            <input className="cors-url" placeholder="https://target.tld/api/me" value={url} onChange={(e) => setUrl(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") runServer(); }} autoFocus />
+            <div className="cors-row">
+              <label>Origin<input value={origin} onChange={(e) => setOrigin(e.target.value)} /></label>
+              <label>Method<select value={method} onChange={(e) => setMethod(e.target.value)}>{["GET", "POST", "PUT", "DELETE", "OPTIONS"].map((m) => <option key={m}>{m}</option>)}</select></label>
+              <label className="cors-creds"><input type="checkbox" checked={creds} onChange={(e) => setCreds(e.target.checked)} /> with credentials</label>
+            </div>
+            <div className="cors-actions">
+              <button className="primary" disabled={busy || !url.trim()} onClick={runServer}>{busy ? "Probing…" : "Send (server probe)"}</button>
+              <button disabled={liveBusy || !url.trim()} onClick={runLive}>{liveBusy ? "Testing…" : "Live browser test"}</button>
+            </div>
+          </div>
+
+          {serverErr && <div className="cors-err">{serverErr}</div>}
+          {v && (
+            <div className={`cors-verdict sev-${v.severity}`}>
+              <span className="cors-badge">{v.vulnerable ? `CORS misconfig — ${v.severity}` : "not vulnerable"}</span>
+              <p>{v.reason}</p>
+            </div>
+          )}
+          {server && (
+            <table className="cors-headers">
+              <tbody>
+                <tr><td>Response</td><td>HTTP {server.response.status}</td></tr>
+                <tr><td>Access-Control-Allow-Origin</td><td>{server.response.acao ?? <em>— absent —</em>}</td></tr>
+                <tr><td>Access-Control-Allow-Credentials</td><td>{server.response.acac ?? <em>— absent —</em>}</td></tr>
+                <tr><td>Access-Control-Allow-Methods</td><td>{server.response.acam ?? <em>— absent —</em>}</td></tr>
+                <tr><td>Vary</td><td>{server.response.vary ?? <em>— absent —</em>}</td></tr>
+              </tbody>
+            </table>
+          )}
+          {live && <div className={`cors-live ${live.ok ? "hit" : "miss"}`}>{live.note}</div>}
         </div>
       </div>
     </div>

@@ -2285,3 +2285,44 @@
   margin-top: 8px; font-size: 11px; color: #4caf6e;
   font-variant-numeric: tabular-nums;
 }
+
+/* ── CORS tester modal ────────────────────────────────────────────────── */
+.cors-modal { max-width: 640px; width: 640px; }
+.cors-form { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 14px; }
+.cors-url {
+  width: 100%; box-sizing: border-box; background: var(--panel); border: 1px solid var(--border);
+  border-radius: 8px; color: var(--text); font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px; padding: 9px 11px;
+}
+.cors-url:focus { outline: none; border-color: #ff8a5c; }
+.cors-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.cors-row label { display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: var(--muted); flex: 1; min-width: 120px; }
+.cors-row label input, .cors-row label select {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 6px; color: var(--text);
+  font-size: 12px; padding: 6px 8px; font-family: inherit;
+}
+.cors-creds { flex-direction: row !important; align-items: center !important; gap: 6px !important; flex: 0 0 auto !important; color: var(--text) !important; font-size: 12px !important; }
+.cors-creds input { width: auto; }
+.cors-actions { display: flex; gap: 8px; }
+.cors-actions .primary { background: #ff8a5c; color: #1a1205; border: none; border-radius: 7px; padding: 7px 15px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.cors-actions button:not(.primary) { background: transparent; border: 1px solid var(--border); color: var(--text); border-radius: 7px; padding: 7px 15px; font-size: 12.5px; cursor: pointer; }
+.cors-actions button:disabled { opacity: .5; cursor: default; }
+.cors-err { color: #e0a84e; font-size: 12px; margin: 6px 0; }
+.cors-verdict { border-radius: 9px; padding: 11px 13px; margin: 6px 0 12px; border: 1px solid var(--border); background: var(--panel-2); }
+.cors-verdict p { margin: 7px 0 0; font-size: 12.5px; color: var(--text-dim); line-height: 1.5; }
+.cors-badge { font-size: 11px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; padding: 3px 9px; border-radius: 10px; }
+.cors-verdict.sev-high .cors-badge { background: var(--red-bg, #2a1113); color: var(--red, #e5484d); }
+.cors-verdict.sev-high { border-left: 3px solid var(--red, #e5484d); }
+.cors-verdict.sev-medium .cors-badge { background: #2a2110; color: #e0a84e; }
+.cors-verdict.sev-medium { border-left: 3px solid #e0a84e; }
+.cors-verdict.sev-low .cors-badge { background: #2a2110; color: #d4b24e; }
+.cors-verdict.sev-info .cors-badge { background: #16261b; color: #4caf6e; }
+.cors-verdict.sev-info { border-left: 3px solid #4caf6e; }
+.cors-headers { width: 100%; border-collapse: collapse; font-size: 11.5px; margin-bottom: 10px; }
+.cors-headers td { padding: 5px 8px; border-bottom: 1px solid var(--border-soft); vertical-align: top; }
+.cors-headers td:first-child { color: var(--muted); font-family: var(--font-mono, ui-monospace, monospace); white-space: nowrap; width: 42%; }
+.cors-headers td:last-child { color: var(--text); font-family: var(--font-mono, ui-monospace, monospace); word-break: break-all; }
+.cors-headers em { color: var(--faint); font-style: normal; }
+.cors-live { border-radius: 8px; padding: 10px 12px; font-size: 12px; line-height: 1.5; }
+.cors-live.hit { background: var(--red-bg, #2a1113); color: var(--red, #e5484d); border: 1px solid var(--red-dim, #c13c40); }
+.cors-live.miss { background: #16261b; color: #4caf6e; border: 1px solid #2f5e42; }

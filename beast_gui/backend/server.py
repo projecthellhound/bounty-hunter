@@ -148,6 +148,67 @@ async def mcp_action(payload: dict):
     return _redact_mcp(res if isinstance(res, dict) else {"status": "success", "result": res})
 
 
+@app.post("/api/cors-test")
+async def cors_test(payload: dict):
+    """Server-side CORS probe for the in-GUI CORS Repeater: send the request with a
+    chosen (spoofable) Origin a browser could never set, read back the CORS
+    response headers, and return a verdict. The frontend pairs this with a real
+    cross-origin fetch from the GUI's own origin for the live-browser demo."""
+    url = str(payload.get("url", "")).strip()
+    origin = str(payload.get("origin", "")).strip() or "https://beast-cors-poc.evil.example"
+    method = (str(payload.get("method", "GET")).strip() or "GET").upper()
+    with_creds = bool(payload.get("credentials", True))
+    if not url.startswith(("http://", "https://")):
+        return {"status": "error", "error": "Enter a full http(s):// URL to test."}
+
+    import requests  # local import — requests isn't a module-level dep here
+    loop = asyncio.get_event_loop()
+
+    def _probe():
+        base_headers = {"Origin": origin, "User-Agent": "Beast-CORS-Tester/1.0"}
+        pre = None
+        try:
+            pre = requests.options(url, headers={**base_headers, "Access-Control-Request-Method": method},
+                                   timeout=12, verify=False, allow_redirects=False)
+        except Exception:
+            pre = None
+        r = requests.request(method, url, headers=base_headers, timeout=12, verify=False, allow_redirects=False)
+        acao = r.headers.get("Access-Control-Allow-Origin")
+        acac = r.headers.get("Access-Control-Allow-Credentials")
+        acam = (pre.headers.get("Access-Control-Allow-Methods") if pre else None) or r.headers.get("Access-Control-Allow-Methods")
+        vary = r.headers.get("Vary")
+
+        reflects = bool(acao) and acao == origin
+        wildcard = acao == "*"
+        creds = (acac or "").lower() == "true"
+        if reflects and creds:
+            verdict = {"vulnerable": True, "severity": "high",
+                       "reason": f"Reflects an arbitrary Origin ({origin}) AND Access-Control-Allow-Credentials: true — a malicious site can read this endpoint's authenticated responses using the victim's session."}
+        elif reflects:
+            verdict = {"vulnerable": True, "severity": "medium",
+                       "reason": f"Reflects an arbitrary Origin ({origin}) without credentials — any site can read this endpoint's unauthenticated responses cross-origin."}
+        elif wildcard:
+            verdict = {"vulnerable": True, "severity": "low",
+                       "reason": "Access-Control-Allow-Origin is * — any origin can read unauthenticated responses (browsers ignore credentials with *)."}
+        elif acao:
+            verdict = {"vulnerable": False, "severity": "info",
+                       "reason": f"Access-Control-Allow-Origin is '{acao}', not the test origin — the server does NOT reflect arbitrary origins, so this isn't exploitable cross-site."}
+        else:
+            verdict = {"vulnerable": False, "severity": "info",
+                       "reason": "No Access-Control-Allow-Origin header — cross-origin reads are blocked by default."}
+        return {
+            "status": "success",
+            "request": {"url": url, "origin": origin, "method": method, "credentials": with_creds},
+            "response": {"status": r.status_code, "acao": acao, "acac": acac, "acam": acam, "vary": vary},
+            "verdict": verdict,
+        }
+
+    try:
+        return await loop.run_in_executor(None, _probe)
+    except Exception as e:
+        return {"status": "error", "error": f"{type(e).__name__}: {e}"}
+
+
 @app.get("/api/commands")
 def get_commands():
     """Registered slash commands (name/description/usage/category) for the
