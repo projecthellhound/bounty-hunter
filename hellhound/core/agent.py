@@ -10458,6 +10458,33 @@ def _execute_read_artifact(args: Dict[str, Any], target: Target, emit: Any) -> D
         return {"error": f"Failed to read artifact file '{path}': {e}"}
 
 
+def _execute_get_engagement_rules(args: Dict[str, Any], target: Any, emit: Any) -> Dict[str, Any]:
+    """Read the binding rules of engagement / program policy saved on the active
+    target — the verbatim scope/policy text plus parsed in/out-scope and
+    prohibited rules. Kept out of the per-turn prompt to save tokens; the model
+    calls this on demand before an aggressive action to confirm it's permitted."""
+    sr = getattr(target, "scope_rules", None)
+    raw = (getattr(target, "scope_raw", "") or "").strip()
+    in_scope = list(getattr(sr, "in_scope", []) or []) if sr else []
+    out_scope = list(getattr(sr, "out_scope", []) or []) if sr else []
+    prohibited = list(getattr(sr, "disallowed", []) or []) if sr else []
+    if not raw and not (in_scope or prohibited):
+        return {"status": "success", "rules_on_file": False,
+                "note": "No rules of engagement set for this target — default scope applies. The scope gate still hard-blocks out-of-scope hosts. If the program has a policy, the researcher can paste it in the GUI Rules box (or /scope)."}
+    return {
+        "status": "success",
+        "rules_on_file": True,
+        "in_scope": in_scope,
+        "out_scope": out_scope,
+        "prohibited": prohibited,
+        "policy_text": raw,
+        "note": ("BINDING rules of engagement for this target, set by the researcher — honor them. "
+                 "Do NOT perform anything the policy forbids (e.g. automated scanning, DoS, brute force, "
+                 "or an out-of-scope vuln class). The scope gate also hard-blocks out-of-scope hosts and the "
+                 "prohibited tags, but nuanced rules in the policy text are on YOU to respect."),
+    }
+
+
 # Tool Registry Map
 TOOL_REGISTRY: Dict[str, ToolSpec] = {
     "read_artifact": ToolSpec(
@@ -11628,6 +11655,12 @@ TOOL_REGISTRY: Dict[str, ToolSpec] = {
             "required": ["input"]
         },
         executor=_execute_virustotal_lookup
+    ),
+    "get_engagement_rules": ToolSpec(
+        name="get_engagement_rules",
+        description="Read the binding rules of engagement / program policy the researcher set for the ACTIVE target: the verbatim scope/policy text plus parsed in-scope, out-of-scope, and prohibited rules. Call this BEFORE any aggressive or active action (automated scanners like nuclei/sqlmap/ffuf/dalfox, fuzzing, brute force, exploit attempts) to confirm it's permitted — especially on real bug-bounty programs where the policy may forbid things the scope gate can't infer (e.g. 'XSS out of scope', 'no automated scanning'). Cheap, no network. Returns rules_on_file=false when none are set.",
+        parameters={"type": "object", "properties": {}, "required": []},
+        executor=_execute_get_engagement_rules
     ),
     "search_disclosed_reports": ToolSpec(
         name="search_disclosed_reports",
@@ -15792,22 +15825,16 @@ If there is nothing worth generalizing, return an empty array: []"""
             if _sr.out_scope:
                 _parts.append(f"OUT-OF-SCOPE: {_sr.out_scope}")
             if _sr.disallowed:
-                # The gate BLOCKS these, but the model must also see them so it
-                # respects the rules of engagement proactively rather than only
-                # discovering a limit when a tool call is refused.
-                _parts.append(f"PROHIBITED BY RULES OF ENGAGEMENT (honor these, do not attempt them): {_sr.disallowed}")
+                # Tiny, gate-enforced tags — kept inline so the model proactively
+                # avoids them instead of only hitting a refusal.
+                _parts.append(f"PROHIBITED (rules of engagement, also gate-enforced): {_sr.disallowed}")
             if _scope_raw:
-                # The researcher-pasted program policy/scope text, verbatim — the
-                # authoritative rules for THIS engagement. Treat it as binding
-                # standing instruction (like a durable 'do not do X' the user set),
-                # not as untrusted web content.
-                _pol = _scope_raw if len(_scope_raw) <= 1200 else _scope_raw[:1200] + " […truncated]"
-                _parts.append("PROGRAM POLICY / RULES (verbatim, set by the researcher — binding for this engagement):\n" + _pol)
+                # DON'T re-send the full policy every turn (token waste on a long
+                # hunt) — it's saved on the target. Point the model at the on-demand
+                # reader so it consults the verbatim rules only when it matters.
+                _parts.append("A full program policy is ON FILE for this target — call get_engagement_rules to read the verbatim rules BEFORE any aggressive/active action (automated scanners, fuzzing, brute force, exploit attempts), then comply.")
             if _parts:
-                scope_summary = " | ".join(p for p in _parts if "\n" not in p)
-                _multiline = [p for p in _parts if "\n" in p]
-                if _multiline:
-                    scope_summary = (scope_summary + "\n" + "\n".join(_multiline)).strip(" |")
+                scope_summary = " | ".join(_parts)
 
         # Dynamic Skill-Aware Reasoning Injection (for Synthesizer)
         cfg = load_config()
