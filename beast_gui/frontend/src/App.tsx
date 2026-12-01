@@ -269,7 +269,8 @@ export default function App() {
   const [findings, setFindings] = useState<Finding[]>([]);
   const [programs, setPrograms] = useState<ProgramMeta[]>([]);
   const [collapsedPrograms, setCollapsedPrograms] = useState<Set<string>>(new Set());
-  const [sessions, setSessions] = useState<{ id: string; title: string; target: string; updated: number }[]>([]);
+  const [sessions, setSessions] = useState<{ id: string; title: string; target: string; updated: number; pinned?: boolean; archived?: boolean }[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
   const [activeSession, setActiveSession] = useState<string>("");
   const [chatSearch, setChatSearch] = useState("");
   const [searchResults, setSearchResults] = useState<{ id: string; title: string; target: string; snippet?: string }[] | null>(null);
@@ -629,6 +630,11 @@ export default function App() {
   const exportChat = useCallback((id: string) => {
     window.open(`${API}/api/sessions/export?id=${encodeURIComponent(id)}`, "_blank");
   }, []);
+  const flagSession = useCallback((id: string, flags: { pinned?: boolean; archived?: boolean }) => {
+    // Via the WS so the backend keeps the active session's in-memory copy in
+    // sync (a bare REST write gets clobbered by the WS's next save).
+    wsRef.current?.send(JSON.stringify({ type: "flag_session", id, ...flags }));
+  }, []);
 
   // Debounced full-text search across all conversations.
   useEffect(() => {
@@ -961,32 +967,53 @@ export default function App() {
                 </>
               ) : (
                 <>
-                  {sessions.map((s) => (
-                    <div key={s.id} className={`session-row ${s.id === activeSession ? "active" : ""}`}
-                      draggable={renamingId !== s.id}
-                      onDragStart={(e) => { e.dataTransfer.setData("application/json", JSON.stringify({ id: s.id, target: s.target || "" })); e.dataTransfer.effectAllowed = "move"; }}
-                      title="Drag onto a program below to attach this chat">
-                      {renamingId === s.id ? (
-                        <input className="session-rename" autoFocus value={renameDraft}
-                          onChange={(e) => setRenameDraft(e.target.value)}
-                          onBlur={() => renameSession(s.id, renameDraft)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") renameSession(s.id, renameDraft);
-                            if (e.key === "Escape") setRenamingId("");
-                          }} />
-                      ) : (
-                        <button className="session-open" onClick={() => switchSession(s.id)}
-                          onDoubleClick={() => { setRenamingId(s.id); setRenameDraft(s.title || ""); }}
-                          title={s.target ? `on ${s.target} — double-click to rename` : "scope-free chat — double-click to rename"}>
-                          <span className="session-name">{s.title || "New chat"}</span>
-                          {s.target ? <span className="session-target">{s.target}</span> : null}
-                        </button>
-                      )}
-                      <button className="session-act" title="Export as Markdown" onClick={(e) => { e.stopPropagation(); exportChat(s.id); }}>↓</button>
-                      <button className="session-del" title="Delete chat" onClick={(e) => { e.stopPropagation(); deleteSession(s.id); }}>✕</button>
-                    </div>
-                  ))}
-                  {sessions.length === 0 && <div className="empty">no chats yet</div>}
+                  {(() => {
+                    const live = sessions.filter((s) => !s.archived);
+                    const archived = sessions.filter((s) => s.archived);
+                    const row = (s: typeof sessions[number]) => (
+                      <div key={s.id} className={`session-row ${s.id === activeSession ? "active" : ""} ${s.pinned ? "pinned" : ""}`}
+                        draggable={renamingId !== s.id}
+                        onDragStart={(e) => { e.dataTransfer.setData("application/json", JSON.stringify({ id: s.id, target: s.target || "" })); e.dataTransfer.effectAllowed = "move"; }}
+                        title="Drag onto a program below to attach this chat">
+                        {renamingId === s.id ? (
+                          <input className="session-rename" autoFocus value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onBlur={() => renameSession(s.id, renameDraft)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") renameSession(s.id, renameDraft);
+                              if (e.key === "Escape") setRenamingId("");
+                            }} />
+                        ) : (
+                          <button className="session-open" onClick={() => switchSession(s.id)}
+                            onDoubleClick={() => { setRenamingId(s.id); setRenameDraft(s.title || ""); }}
+                            title={s.target ? `on ${s.target} — double-click to rename` : "scope-free chat — double-click to rename"}>
+                            <span className="session-name">{s.pinned ? "📌 " : ""}{s.title || "New chat"}</span>
+                            {s.target ? <span className="session-target">{s.target}</span> : null}
+                          </button>
+                        )}
+                        {!s.archived && (
+                          <button className="session-act" title={s.pinned ? "Unpin" : "Pin to top"}
+                            onClick={(e) => { e.stopPropagation(); flagSession(s.id, { pinned: !s.pinned }); }}>{s.pinned ? "★" : "☆"}</button>
+                        )}
+                        <button className="session-act" title={s.archived ? "Unarchive" : "Archive"}
+                          onClick={(e) => { e.stopPropagation(); flagSession(s.id, { archived: !s.archived }); }}>{s.archived ? "⇧" : "🗄"}</button>
+                        <button className="session-act" title="Export as Markdown" onClick={(e) => { e.stopPropagation(); exportChat(s.id); }}>↓</button>
+                        <button className="session-del" title="Delete chat" onClick={(e) => { e.stopPropagation(); deleteSession(s.id); }}>✕</button>
+                      </div>
+                    );
+                    return (
+                      <>
+                        {live.map(row)}
+                        {live.length === 0 && <div className="empty">no chats yet</div>}
+                        {archived.length > 0 && (
+                          <button className="archived-toggle" onClick={() => setShowArchived((v) => !v)}>
+                            {showArchived ? "▾" : "▸"} Archived ({archived.length})
+                          </button>
+                        )}
+                        {showArchived && archived.map(row)}
+                      </>
+                    );
+                  })()}
                 </>
               )}
             </div>

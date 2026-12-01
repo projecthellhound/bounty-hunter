@@ -1110,6 +1110,14 @@
 }
 .session-row:hover .session-act { opacity: 1; }
 .session-act:hover { color: var(--text, #e6e8eb); }
+/* A pinned chat keeps its star visible even when not hovered. */
+.session-row.pinned .session-act[title="Unpin"] { opacity: 0.9; color: #ffcf6a; }
+.archived-toggle {
+  width: 100%; text-align: left; background: none; border: none;
+  color: var(--faint, #6a6a6a); font-size: 11px; cursor: pointer;
+  padding: 6px 10px; margin-top: 2px;
+}
+.archived-toggle:hover { color: var(--muted, #9aa0a8); }
 
 /* Streaming caret while a reply is being typed out */
 .stream-caret {

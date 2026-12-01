@@ -754,10 +754,13 @@ def _list_sessions() -> list:
                 "title": s.get("title") or "New chat",
                 "target": s.get("target") or "",
                 "updated": s.get("updated", 0),
+                "pinned": bool(s.get("pinned", False)),
+                "archived": bool(s.get("archived", False)),
             })
         except Exception:
             continue
-    out.sort(key=lambda x: x.get("updated", 0), reverse=True)
+    # Pinned first, then most-recently-updated.
+    out.sort(key=lambda x: (not x.get("pinned"), -x.get("updated", 0)))
     return out
 
 
@@ -823,6 +826,22 @@ async def rename_session(payload: dict):
         if raw:
             s["title"] = raw[:60]
             _save_session(s)
+    return {"sessions": _list_sessions()}
+
+
+@app.post("/api/sessions/flag")
+async def flag_session(payload: dict):
+    """Toggle/set per-chat flags: pinned (float to top) and archived (hide)."""
+    sid = str(payload.get("id", "")).strip()
+    s = _load_session(sid)
+    if s:
+        if "pinned" in payload:
+            s["pinned"] = bool(payload["pinned"])
+        if "archived" in payload:
+            s["archived"] = bool(payload["archived"])
+            if s["archived"]:
+                s["pinned"] = False  # archiving unpins
+        _save_session(s)
     return {"sessions": _list_sessions()}
 
 
@@ -1260,6 +1279,22 @@ async def ws_endpoint(ws: WebSocket):
                     await _send_findings()
             elif mtype == "list_sessions":
                 await ws.send_json({"type": "sessions", "list": _list_sessions(), "active": active_session["id"]})
+            elif mtype == "flag_session":
+                # Pin / archive a chat. Route through the WS (not a bare REST
+                # write) so that flagging the ACTIVE chat mutates the in-memory
+                # copy too — otherwise the next _save_session(active_session)
+                # would clobber the flag with a stale value.
+                sid = str(msg.get("id", "")).strip()
+                tgt_s = active_session if sid == active_session.get("id") else _load_session(sid)
+                if tgt_s:
+                    if "pinned" in msg:
+                        tgt_s["pinned"] = bool(msg["pinned"])
+                    if "archived" in msg:
+                        tgt_s["archived"] = bool(msg["archived"])
+                        if tgt_s["archived"]:
+                            tgt_s["pinned"] = False
+                    _save_session(tgt_s)
+                    await ws.send_json({"type": "sessions", "list": _list_sessions(), "active": active_session["id"]})
             elif mtype == "list_targets":
                 await ws.send_json({"type": "targets", "list": _list_targets()})
             elif mtype == "clear_history":
