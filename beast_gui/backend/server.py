@@ -108,6 +108,46 @@ async def post_apikey(payload: dict):
     return {"status": "success", "provider": provider}
 
 
+def _redact_mcp(obj):
+    """Mask key/token fields anywhere in an MCP config/result before it leaves
+    the backend — never echo a credential back to the UI."""
+    if isinstance(obj, dict):
+        return {k: ("••••••" if (("key" in k.lower() or "token" in k.lower()) and isinstance(v, str) and v)
+                    else _redact_mcp(v)) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_redact_mcp(x) for x in obj]
+    return obj
+
+
+@app.get("/api/mcp")
+def get_mcp():
+    """Current MCP server config (secrets redacted) for the Settings panel."""
+    from hellhound.core.ai_utils import load_config
+    return {"servers": _redact_mcp(load_config().get("mcp_servers") or {})}
+
+
+@app.post("/api/mcp/action")
+async def mcp_action(payload: dict):
+    """Run an /mcp subcommand (connect / test / remove) through the SAME handler
+    the terminal uses, so the GUI buttons and the CLI never drift. Examples:
+    {"args":["burp","http://127.0.0.1:9876"]}, {"args":["hexbrain","<key>"]},
+    {"args":["caido","remove"]}, {"args":["test"]}."""
+    args = [str(a) for a in (payload.get("args") or []) if a is not None]
+    from hellhound.core.commands import handle_mcp
+
+    class _NullEmit:
+        json_mode = True
+        def __getattr__(self, _n):
+            return lambda *a, **k: None
+
+    loop = asyncio.get_event_loop()
+    try:
+        res = await loop.run_in_executor(None, lambda: handle_mcp(args, {}, _NullEmit()))
+    except Exception as e:
+        return {"status": "error", "error": f"{type(e).__name__}: {e}"}
+    return _redact_mcp(res if isinstance(res, dict) else {"status": "success", "result": res})
+
+
 @app.get("/api/commands")
 def get_commands():
     """Registered slash commands (name/description/usage/category) for the

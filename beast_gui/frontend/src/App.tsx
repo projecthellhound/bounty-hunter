@@ -1882,12 +1882,13 @@ interface ToolKey {
   hint: string;
 }
 
-const SETTINGS_TABS = ["models", "llm-keys", "tool-keys", "profile", "behavior", "doctor", "data"] as const;
+const SETTINGS_TABS = ["models", "llm-keys", "tool-keys", "mcp", "profile", "behavior", "doctor", "data"] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number];
 const SETTINGS_TAB_LABELS: Record<SettingsTab, string> = {
   "models": "Models",
   "llm-keys": "LLM API Keys",
   "tool-keys": "Recon Tool Keys",
+  "mcp": "Integrations",
   "profile": "Handle & Headers",
   "behavior": "Behavior",
   "doctor": "Setup",
@@ -1931,6 +1932,47 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
   const [importing, setImporting] = useState(false);
   const refreshInfo = () => fetch(`${API}/api/beast-info`).then((r) => r.json()).then(setBeastInfo).catch(() => {});
   useEffect(() => { if (tab === "data" && !beastInfo) refreshInfo(); }, [tab]);
+
+  // ── MCP integrations (Burp / Caido / HexBrain) ──────────────────────────
+  const [mcpServers, setMcpServers] = useState<Record<string, any>>({});
+  const [mcpBusy, setMcpBusy] = useState("");            // which server is mid-action
+  const [mcpResult, setMcpResult] = useState<Record<string, { ok: boolean; msg: string }>>({});
+  const [hexbrainKey, setHexbrainKey] = useState("");
+  const [burpUrl, setBurpUrl] = useState("http://127.0.0.1:9876");
+  const [caidoUrl, setCaidoUrl] = useState("http://localhost:8080");
+  const refreshMcp = () => fetch(`${API}/api/mcp`).then((r) => r.json()).then((d) => setMcpServers(d.servers || {})).catch(() => {});
+  useEffect(() => { if (tab === "mcp" && Object.keys(mcpServers).length === 0) refreshMcp(); }, [tab]);
+  const mcpAction = async (server: string, args: string[]) => {
+    setMcpBusy(server);
+    try {
+      const r = await fetch(`${API}/api/mcp/action`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ args }) });
+      const d = await r.json();
+      const sub = d[server] || {};
+      const ok = d.status === "success" && (sub.ok !== false);
+      const msg = sub.ok === false ? (sub.error || "connection failed")
+        : (sub.ok ? `connected — ${(sub.tools || []).length} tool(s)` : (d.error || (d.status === "success" ? "done" : "failed")));
+      setMcpResult((m) => ({ ...m, [server]: { ok, msg } }));
+    } catch {
+      setMcpResult((m) => ({ ...m, [server]: { ok: false, msg: "request failed" } }));
+    } finally {
+      setMcpBusy("");
+      refreshMcp();
+    }
+  };
+  const testAllMcp = async () => {
+    setMcpBusy("test");
+    try {
+      const r = await fetch(`${API}/api/mcp/action`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ args: ["test"] }) });
+      const d = await r.json();
+      const next: Record<string, { ok: boolean; msg: string }> = {};
+      for (const s of ["hexbrain", "burp", "caido"]) {
+        if (d[s]) next[s] = { ok: !!d[s].ok, msg: d[s].ok ? `connected — ${(d[s].tools || []).length} tool(s)` : (d[s].error || "not reachable") };
+      }
+      setMcpResult((m) => ({ ...m, ...next }));
+    } catch { /* ignore */ } finally {
+      setMcpBusy("");
+    }
+  };
 
   const doExport = () => {
     // backend sends Content-Disposition: attachment — an anchor click downloads it.
@@ -2095,6 +2137,32 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
                 <input type="password" placeholder="key" value={newToolValue} onChange={(e) => setNewToolValue(e.target.value)} />
                 <button className="primary" onClick={() => saveToolKey(newTool, newToolValue)}>Add</button>
               </div>
+            </>
+          )}
+          {tab === "mcp" && (
+            <>
+              <p className="settings-hint">Connect MCP tool servers with buttons — the same thing <code>/mcp</code> does in the terminal. Keys are stored once and never shown back.</p>
+              <div className="mcp-list">
+                {([
+                  { id: "hexbrain", name: "HexBrain", sub: "disclosed-report corpus", input: hexbrainKey, setInput: setHexbrainKey, ph: "API key (free at hexbrainai.com/account)", pw: true, args: () => ["hexbrain", hexbrainKey.trim()] },
+                  { id: "burp", name: "Burp Suite", sub: "Burp MCP server", input: burpUrl, setInput: setBurpUrl, ph: "http://127.0.0.1:9876", pw: false, args: () => ["burp", burpUrl.trim()] },
+                  { id: "caido", name: "Caido", sub: "caido-mcp-server / GraphQL", input: caidoUrl, setInput: setCaidoUrl, ph: "http://localhost:8080", pw: false, args: () => ["caido", caidoUrl.trim()] },
+                ] as const).map((m) => (
+                  <div key={m.id} className="mcp-card">
+                    <div className="mcp-head">
+                      <span className="mcp-name">{m.name} <span className="mcp-sub">{m.sub}</span></span>
+                      <span className={`mcp-status ${mcpServers[m.id] ? "on" : ""}`}>{mcpServers[m.id] ? "configured" : "not set"}</span>
+                    </div>
+                    <div className="mcp-row">
+                      <input type={m.pw ? "password" : "text"} placeholder={m.ph} value={m.input} onChange={(e) => m.setInput(e.target.value)} />
+                      <button className="primary" disabled={mcpBusy === m.id || !m.input.trim()} onClick={() => mcpAction(m.id, m.args())}>{mcpBusy === m.id ? "…" : "Connect"}</button>
+                      {mcpServers[m.id] && <button className="kv-del" onClick={() => mcpAction(m.id, [m.id, "remove"])}>remove</button>}
+                    </div>
+                    {mcpResult[m.id] && <div className={`mcp-result ${mcpResult[m.id].ok ? "ok" : "err"}`}>{mcpResult[m.id].msg}</div>}
+                  </div>
+                ))}
+              </div>
+              <button className="primary" disabled={!!mcpBusy} onClick={testAllMcp}>{mcpBusy === "test" ? "Testing…" : "Test all connections"}</button>
             </>
           )}
           {tab === "profile" && (

@@ -2215,3 +2215,30 @@
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+/* ── MCP integrations (Settings → Integrations) ──────────────────────── */
+.mcp-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+.mcp-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--panel-2);
+}
+.mcp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+.mcp-name { font-size: 13px; font-weight: 600; color: var(--text); }
+.mcp-sub { font-size: 11px; font-weight: 400; color: var(--faint); margin-left: 6px; }
+.mcp-status {
+  font-size: 10.5px; padding: 2px 8px; border-radius: 10px;
+  color: var(--faint); border: 1px solid var(--border);
+}
+.mcp-status.on { color: #4caf6e; border-color: #2f5e42; }
+.mcp-row { display: flex; gap: 8px; align-items: center; }
+.mcp-row input {
+  flex: 1; min-width: 0;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 7px;
+  color: var(--text); font-size: 12.5px; padding: 7px 9px; font-family: inherit;
+}
+.mcp-row input:focus { outline: none; border-color: #ff8a5c; }
+.mcp-result { margin-top: 8px; font-size: 11.5px; }
+.mcp-result.ok { color: #4caf6e; }
+.mcp-result.err { color: #e0a84e; }
