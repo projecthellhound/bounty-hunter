@@ -487,6 +487,20 @@ def delete_target(target_name: str) -> Dict[str, Any]:
     if existed:
         shutil.rmtree(target_dir, ignore_errors=True)
 
+    # 3. Detach the deleted target from any GUI chat session still pointing at
+    #    it — otherwise the backend reloads that session, get_agent() re-creates
+    #    the missing target, and the deleted target resurrects as an empty ghost.
+    sessions_dir = Path(os.path.expanduser("~/.beast/gui_sessions"))
+    if sessions_dir.is_dir():
+        for p in sessions_dir.glob("*.json"):
+            try:
+                s = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(s, dict) and s.get("target") in (target_name, safe):
+                    s["target"] = ""
+                    p.write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
+            except Exception:
+                pass
+
     return {"status": "success", "target": target_name,
             "removed_from_programs": removed_from, "deleted": existed}
 

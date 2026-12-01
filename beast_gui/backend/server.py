@@ -1268,12 +1268,28 @@ async def ws_endpoint(ws: WebSocket):
                         await ws.send_json({"type": "targets", "list": _list_targets()})
                         await ws.send_json({"type": "sessions", "list": _list_sessions(), "active": active_session["id"]})
                         await _send_findings()
+            elif mtype == "detach_session_from_program":
+                # Undo a mis-attach: make THIS chat scope-free again. We clear the
+                # chat's target rather than pulling the asset out of the program —
+                # the target may be a real program asset other chats rely on, so
+                # detaching the chat must not mutate the engagement's scope.
+                sid = str(msg.get("id", "")).strip()
+                s = active_session if sid == active_session.get("id") else _load_session(sid)
+                if s and (s.get("target") or "").strip():
+                    s["target"] = ""
+                    if s is active_session:
+                        _sync_agent_target("default")
+                    _save_session(s)
+                    await ws.send_json({"type": "targets", "list": _list_targets()})
+                    await ws.send_json({"type": "sessions", "list": _list_sessions(), "active": active_session["id"]})
+                    await _send_findings()
             elif mtype == "switch_session":
                 s = _load_session(str(msg.get("id", "")).strip())
                 if s:
                     _save_session(active_session)
+                    old_id = active_session["id"]  # capture BEFORE the switch
                     _activate_session(s)
-                    _prune_empty_sessions(active_session["id"])  # drop the blank we just left
+                    _prune_empty_sessions(old_id)  # drop the blank we just left
                     await ws.send_json({"type": "sessions", "list": _list_sessions(), "active": active_session["id"]})
                     await ws.send_json({"type": "chat_history", "target": active_session.get("target") or "", "entries": active_entries, "session": active_session["id"]})
                     await _send_findings()
@@ -1303,8 +1319,13 @@ async def ws_endpoint(ws: WebSocket):
                 await ws.send_json({"type": "chat_history", "target": active_session.get("target") or "", "entries": [], "session": active_session["id"]})
             elif mtype == "stop_turn":
                 # Cooperative cancel — the agent polls cancel_check at every tool
-                # boundary and bails out cleanly at the next one.
-                cancel_turn.set()
+                # boundary and bails out cleanly at the next one. Only honor Stop
+                # while a turn is actually running; a stray Stop that races a just-
+                # finished turn must NOT leave cancel_turn set (it would poison the
+                # next message, cancelling it before the agent does anything).
+                if turn_task and not turn_task.done():
+                    cancel_turn.set()
+                    await ws.send_json({"type": "stop_acknowledged"})
             elif mtype == "regenerate":
                 # Re-run the LAST user turn: rewind transcript + model memory to
                 # just before it, then run it again for a fresh answer. The client
@@ -1338,6 +1359,12 @@ async def ws_endpoint(ws: WebSocket):
         cancel_turn.set()
         if turn_task and not turn_task.done():
             turn_task.cancel()
+            # Best-effort: tell a still-connected client the turn is over so it
+            # clears its busy state (e.g. a reconnect that races this teardown).
+            try:
+                await ws.send_json({"type": "turn_end", "text": "", "stopped": True})
+            except Exception:
+                pass
         _save_session(active_session)
         stop.set()
         gui_emit.events.put({"type": "_stop"})
@@ -1491,7 +1518,11 @@ async def brain_proxy(path: str, request: Request):
         k: v for k, v in request.headers.items() if k.lower() not in _skip
     }
 
-    try:
+    # urlopen is blocking — run it in a thread so a slow Brain request can't
+    # freeze the event loop (and with it WebSocket delivery / the whole UI).
+    loop = asyncio.get_event_loop()
+
+    def _fetch():
         req = _urllib_request.Request(
             target,
             data=body or None,
@@ -1505,14 +1536,19 @@ async def brain_proxy(path: str, request: Request):
             for h in ("transfer-encoding", "connection", "keep-alive"):
                 resp_headers.pop(h, None)
                 resp_headers.pop(h.title(), None)
-            return Response(
-                content=content,
-                status_code=resp.status,
-                headers=resp_headers,
-                media_type=resp_headers.get("Content-Type"),
-            )
+            return resp.status, content, resp_headers
+
+    try:
+        status, content, resp_headers = await loop.run_in_executor(None, _fetch)
+        return Response(
+            content=content,
+            status_code=status,
+            headers=resp_headers,
+            media_type=resp_headers.get("Content-Type"),
+        )
     except _urllib_error.HTTPError as exc:
-        return Response(content=exc.read(), status_code=exc.code)
+        body_err = await loop.run_in_executor(None, exc.read)
+        return Response(content=body_err, status_code=exc.code)
     except Exception:
         # Brain not up yet — return 502 so the frontend can show a spinner
         return Response(status_code=502)
@@ -1538,7 +1574,7 @@ def _build_server(port: int):
     """A uvicorn Server we can drive ourselves (so the desktop-app window can run
     it on a background thread and shut it down when the window closes)."""
     import uvicorn
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    config = uvicorn.Config(app, host=_resolve_host(), port=port, log_level="warning")
     return uvicorn.Server(config)
 
 

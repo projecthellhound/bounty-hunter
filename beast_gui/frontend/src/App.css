@@ -624,8 +624,10 @@
   cursor: pointer;
   padding: 3px 9px;
   border-radius: 6px;
+  display: inline-flex; align-items: center; gap: 5px;
 }
 .tb-attach-btn:hover { border-color: #ff8a5c; color: #ff8a5c; }
+.tb-attach-btn svg, .attach-open-btn svg { display: block; }
 
 /* Attach popover under the topbar (always-available attach) */
 .attach-popover {
@@ -773,6 +775,7 @@
   cursor: pointer;
   font-size: 12px;
   font-family: inherit;
+  display: inline-flex; align-items: center; gap: 6px;
 }
 .attach-open-btn:hover { border-color: #ff8a5c; color: #ff8a5c; }
 .attach-panel {
@@ -1106,12 +1109,15 @@
 }
 .session-act {
   background: none; border: none; color: var(--faint, #6a6a6a);
-  cursor: pointer; font-size: 13px; padding: 0 4px; opacity: 0;
+  cursor: pointer; font-size: 13px; padding: 0 3px; opacity: 0;
+  display: inline-flex; align-items: center; line-height: 0;
 }
+.session-act svg { display: block; }
 .session-row:hover .session-act { opacity: 1; }
 .session-act:hover { color: var(--text, #e6e8eb); }
-/* A pinned chat keeps its star visible even when not hovered. */
-.session-row.pinned .session-act[title="Unpin"] { opacity: 0.9; color: #ffcf6a; }
+/* A pinned chat keeps its pin visible (and tinted) even when not hovered. */
+.session-row.pinned .session-act.on { opacity: 0.95; color: #ffcf6a; }
+.pin-dot { display: inline-flex; align-items: center; margin-right: 4px; color: #ffcf6a; vertical-align: -2px; }
 .archived-toggle {
   width: 100%; text-align: left; background: none; border: none;
   color: var(--faint, #6a6a6a); font-size: 11px; cursor: pointer;

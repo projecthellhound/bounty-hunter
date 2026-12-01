@@ -262,6 +262,34 @@ function normalizeEntry(item: any): Entry {
   return { kind: "log", logKind: "info", text: JSON.stringify(item) };
 }
 
+// ── inline icons (no emoji in chrome — keeps the UI crisp at any zoom) ──────
+const IcoPin = ({ filled }: { filled?: boolean }) => (
+  <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"
+    fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z" /><path d="M12 14v6" />
+  </svg>
+);
+const IcoArchive = () => (
+  <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8" /><path d="M10 12h4" />
+  </svg>
+);
+const IcoUnarchive = () => (
+  <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8" /><path d="M12 18v-6M9.5 14l2.5-2.5 2.5 2.5" />
+  </svg>
+);
+const IcoLink = () => (
+  <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1" /><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1" />
+  </svg>
+);
+const IcoUnlink = () => (
+  <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M16 7l1-1a5 5 0 0 1 7 7l-2 2M8 17l-1 1a5 5 0 0 1-7-7l2-2" /><path d="M4 4l16 16" />
+  </svg>
+);
+
 export default function App() {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [targets, setTargets] = useState<string[]>([]);
@@ -337,7 +365,9 @@ export default function App() {
     function connect() {
       const ws = new WebSocket(WS_URL);
       wsRef.current = ws;
-      ws.onopen = () => setConnected(true);
+      // Clear busy on (re)connect — a socket that dropped mid-turn never
+      // delivers turn_end, so without this the composer stays disabled forever.
+      ws.onopen = () => { setConnected(true); setBusy(false); };
       ws.onclose = () => { setConnected(false); if (!closed) setTimeout(connect, 1500); };
       ws.onmessage = (ev) => {
         const msg = JSON.parse(ev.data);
@@ -558,9 +588,13 @@ export default function App() {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ target: name }),
     })
-      .then((r) => r.json())
-      .then(() => {
-        if (name === activeTarget) wsRef.current?.send(JSON.stringify({ type: "switch_target", target: "" }));
+      .then(async (r) => {
+        const data = await r.json();
+        // Only detach from the current target if the delete actually succeeded
+        // — a refused/failed delete must NOT strip the user's active target.
+        if (data.status === "success") {
+          if (name === activeTarget) wsRef.current?.send(JSON.stringify({ type: "switch_target", target: "" }));
+        }
         wsRef.current?.send(JSON.stringify({ type: "list_targets" }));
       })
       .catch(() => {});
@@ -634,6 +668,10 @@ export default function App() {
     // Via the WS so the backend keeps the active session's in-memory copy in
     // sync (a bare REST write gets clobbered by the WS's next save).
     wsRef.current?.send(JSON.stringify({ type: "flag_session", id, ...flags }));
+  }, []);
+  // Undo a mis-attach: remove this chat's target from its program(s).
+  const detachFromProgram = useCallback((id: string) => {
+    wsRef.current?.send(JSON.stringify({ type: "detach_session_from_program", id }));
   }, []);
 
   // Debounced full-text search across all conversations.
@@ -987,16 +1025,20 @@ export default function App() {
                           <button className="session-open" onClick={() => switchSession(s.id)}
                             onDoubleClick={() => { setRenamingId(s.id); setRenameDraft(s.title || ""); }}
                             title={s.target ? `on ${s.target} — double-click to rename` : "scope-free chat — double-click to rename"}>
-                            <span className="session-name">{s.pinned ? "📌 " : ""}{s.title || "New chat"}</span>
+                            <span className="session-name">{s.pinned && <span className="pin-dot"><IcoPin filled /></span>}{s.title || "New chat"}</span>
                             {s.target ? <span className="session-target">{s.target}</span> : null}
                           </button>
                         )}
+                        {!!s.target && programs.some((p) => p.targets.some((pt) => apexDomain(pt) === apexDomain(s.target))) && (
+                          <button className="session-act" title="Detach from program"
+                            onClick={(e) => { e.stopPropagation(); detachFromProgram(s.id); }}><IcoUnlink /></button>
+                        )}
                         {!s.archived && (
-                          <button className="session-act" title={s.pinned ? "Unpin" : "Pin to top"}
-                            onClick={(e) => { e.stopPropagation(); flagSession(s.id, { pinned: !s.pinned }); }}>{s.pinned ? "★" : "☆"}</button>
+                          <button className={`session-act ${s.pinned ? "on" : ""}`} title={s.pinned ? "Unpin" : "Pin to top"}
+                            onClick={(e) => { e.stopPropagation(); flagSession(s.id, { pinned: !s.pinned }); }}><IcoPin filled={s.pinned} /></button>
                         )}
                         <button className="session-act" title={s.archived ? "Unarchive" : "Archive"}
-                          onClick={(e) => { e.stopPropagation(); flagSession(s.id, { archived: !s.archived }); }}>{s.archived ? "⇧" : "🗄"}</button>
+                          onClick={(e) => { e.stopPropagation(); flagSession(s.id, { archived: !s.archived }); }}>{s.archived ? <IcoUnarchive /> : <IcoArchive />}</button>
                         <button className="session-act" title="Export as Markdown" onClick={(e) => { e.stopPropagation(); exportChat(s.id); }}>↓</button>
                         <button className="session-del" title="Delete chat" onClick={(e) => { e.stopPropagation(); deleteSession(s.id); }}>✕</button>
                       </div>
@@ -1130,7 +1172,7 @@ export default function App() {
             )}
             {programs.length > 0 && (
               <button className="tb-attach-btn" title="Attach this chat to a program" onClick={openAttach}>
-                ⛓ Attach
+                <IcoLink /> Attach
               </button>
             )}
             <button className={`tb-find-btn ${findOpen ? "active" : ""}`} title="Find in this chat (Ctrl+Shift+F)"
@@ -1247,7 +1289,7 @@ export default function App() {
               {!hasTarget && programs.length > 0 && (
                 <div className="empty-attach">
                   <button className="attach-open-btn" onClick={openAttach}>
-                    ⛓ Attach this chat to a program
+                    <IcoLink /> Attach this chat to a program
                   </button>
                 </div>
               )}
