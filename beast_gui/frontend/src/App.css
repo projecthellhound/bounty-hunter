@@ -1367,6 +1367,16 @@
   background: var(--panel-2);
   color: var(--text);
 }
+.mention-popup { max-width: 420px; }
+.mention-head {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--faint);
+  padding: 4px 8px 6px;
+}
+.mention-popup .slash-name { color: var(--text); }
 .slash-popup {
   position: absolute;
   bottom: 100%;

@@ -338,6 +338,9 @@ export default function App() {
   const [userScrolled, setUserScrolled] = useState(false);
   const [commands, setCommands] = useState<CommandMeta[]>([]);
   const [cmdHighlight, setCmdHighlight] = useState(0);
+  // @-mention a target: picker over the composer, triggered by typing "@".
+  const [mention, setMention] = useState<{ start: number; end: number; query: string } | null>(null);
+  const [mentionHi, setMentionHi] = useState(0);
   // Command palette (Ctrl/Cmd+K): jump to any chat, target, or command by click.
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
@@ -498,6 +501,38 @@ export default function App() {
     : [];
 
   useEffect(() => { setCmdHighlight(0); }, [input]);
+  useEffect(() => { setMentionHi(0); }, [mention?.query]);
+
+  // Targets matching the active @-mention query (most recent first-ish).
+  const mentionList = useMemo(() => {
+    if (!mention) return [] as string[];
+    const q = mention.query.toLowerCase();
+    return targets.filter((t) => t && t !== "default" && (!q || t.toLowerCase().includes(q))).slice(0, 8);
+  }, [mention, targets]);
+
+  // Recompute the @-mention token from the textarea value + caret position.
+  const updateMention = useCallback((value: string, caret: number) => {
+    const pre = value.slice(0, caret);
+    const m = /(^|\s)@([\w.\-]*)$/.exec(pre);
+    if (!m) { setMention(null); return; }
+    const query = m[2];
+    setMention({ start: caret - query.length - 1, end: caret, query });
+  }, []);
+
+  const pickMention = useCallback((name: string) => {
+    setMention((cur) => {
+      if (cur) {
+        const next = input.slice(0, cur.start) + name + " " + input.slice(cur.end);
+        setInput(next);
+        const caret = cur.start + name.length + 1;
+        requestAnimationFrame(() => {
+          const el = inputRef.current;
+          if (el) { el.focus(); el.setSelectionRange(caret, caret); }
+        });
+      }
+      return null;
+    });
+  }, [input]);
 
   // "default" is the real bucket name the backend uses before any target has
   // been picked — a storage detail, not something to show as if it were an
@@ -1363,6 +1398,21 @@ export default function App() {
               ))}
             </div>
           )}
+          {mention && mentionList.length > 0 && (
+            <div className="slash-popup mention-popup">
+              <div className="mention-head">Scope to a target</div>
+              {mentionList.map((t, i) => (
+                <button
+                  key={t}
+                  className={`slash-item ${i === mentionHi ? "highlight" : ""}`}
+                  onClick={() => pickMention(t)}
+                  onMouseEnter={() => setMentionHi(i)}
+                >
+                  <span className="slash-name">@{t}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {slashActive && slashFiltered.length > 0 && (
             <div className="slash-popup">
               {slashFiltered.map((c, i) => (
@@ -1390,9 +1440,17 @@ export default function App() {
             <textarea
               ref={inputRef}
               value={input}
-              placeholder={busy ? "Hunting in progress… (you can queue more instructions)" : hasTarget ? `Message BEAST about ${activeTarget}… ("/" for commands)` : `Message BEAST… ("/" for commands)`}
-              onChange={(e) => setInput(e.target.value)}
+              placeholder={busy ? "Hunting in progress… (you can queue more instructions)" : hasTarget ? `Message BEAST about ${activeTarget}… ("/" for commands, "@" for targets)` : `Message BEAST… ("/" for commands, "@" for targets)`}
+              onChange={(e) => { setInput(e.target.value); updateMention(e.target.value, e.target.selectionStart ?? e.target.value.length); }}
+              onKeyUp={(e) => updateMention(e.currentTarget.value, e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+              onClick={(e) => updateMention(e.currentTarget.value, e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
               onKeyDown={(e) => {
+                if (mention && mentionList.length > 0) {
+                  if (e.key === "ArrowDown") { e.preventDefault(); setMentionHi((h) => (h + 1) % mentionList.length); return; }
+                  if (e.key === "ArrowUp") { e.preventDefault(); setMentionHi((h) => (h - 1 + mentionList.length) % mentionList.length); return; }
+                  if (e.key === "Tab" || e.key === "Enter") { e.preventDefault(); pickMention(mentionList[mentionHi]); return; }
+                  if (e.key === "Escape") { e.preventDefault(); setMention(null); return; }
+                }
                 if (slashActive && slashFiltered.length > 0) {
                   if (e.key === "ArrowDown") { e.preventDefault(); setCmdHighlight((h) => (h + 1) % slashFiltered.length); return; }
                   if (e.key === "ArrowUp") { e.preventDefault(); setCmdHighlight((h) => (h - 1 + slashFiltered.length) % slashFiltered.length); return; }
