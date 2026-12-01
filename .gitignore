@@ -224,7 +224,10 @@ run_diff.py
 # JavaScript / Node
 node_modules/
 gui/node_modules/
+# Lockfiles MUST stay versioned so other users get reproducible installs — this
+# blanket ignore stays only for stray/legacy copies; re-include the real ones.
 package-lock.json
+!beast_gui/frontend/package-lock.json
 
 # Local / OS leftovers
 .DS_Store

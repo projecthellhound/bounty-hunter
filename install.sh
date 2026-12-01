@@ -179,9 +179,11 @@ if _need_node_upgrade; then
         info "Node.js / npm not found — installing…"
     fi
     if [ -f /etc/debian_version ]; then
-        # NodeSource LTS gives Node 22 — far newer than Debian apt's Node 18
+        # Pin Node 22 (newer than Debian apt's 18). Don't use setup_lts.x — it
+        # now resolves to Node 26, which drops bundled corepack and breaks the
+        # pnpm-based Brain build. Keep this in lockstep with the Dockerfile.
         if command -v curl &>/dev/null; then
-            curl -fsSL https://deb.nodesource.com/setup_lts.x 2>/dev/null | \
+            curl -fsSL https://deb.nodesource.com/setup_22.x 2>/dev/null | \
                 { _HAS_SUDO && sudo bash || bash; } &>/dev/null || true
         fi
         _apt_install nodejs || true
