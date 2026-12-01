@@ -15783,8 +15783,31 @@ If there is nothing worth generalizing, return an empty array: []"""
         ])
 
         scope_summary = "None (Default local allow)"
-        if self.target.scope_rules.in_scope:
-            scope_summary = f"IN-SCOPE: {self.target.scope_rules.in_scope} | OUT-OF-SCOPE: {self.target.scope_rules.out_scope}"
+        _sr = self.target.scope_rules
+        _scope_raw = (getattr(self.target, "scope_raw", "") or "").strip()
+        if _sr.in_scope or _sr.disallowed or _scope_raw:
+            _parts = []
+            if _sr.in_scope:
+                _parts.append(f"IN-SCOPE: {_sr.in_scope}")
+            if _sr.out_scope:
+                _parts.append(f"OUT-OF-SCOPE: {_sr.out_scope}")
+            if _sr.disallowed:
+                # The gate BLOCKS these, but the model must also see them so it
+                # respects the rules of engagement proactively rather than only
+                # discovering a limit when a tool call is refused.
+                _parts.append(f"PROHIBITED BY RULES OF ENGAGEMENT (honor these, do not attempt them): {_sr.disallowed}")
+            if _scope_raw:
+                # The researcher-pasted program policy/scope text, verbatim — the
+                # authoritative rules for THIS engagement. Treat it as binding
+                # standing instruction (like a durable 'do not do X' the user set),
+                # not as untrusted web content.
+                _pol = _scope_raw if len(_scope_raw) <= 1200 else _scope_raw[:1200] + " […truncated]"
+                _parts.append("PROGRAM POLICY / RULES (verbatim, set by the researcher — binding for this engagement):\n" + _pol)
+            if _parts:
+                scope_summary = " | ".join(p for p in _parts if "\n" not in p)
+                _multiline = [p for p in _parts if "\n" in p]
+                if _multiline:
+                    scope_summary = (scope_summary + "\n" + "\n".join(_multiline)).strip(" |")
 
         # Dynamic Skill-Aware Reasoning Injection (for Synthesizer)
         cfg = load_config()

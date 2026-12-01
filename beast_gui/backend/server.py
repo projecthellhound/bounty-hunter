@@ -1103,6 +1103,16 @@ async def ws_endpoint(ws: WebSocket):
         tgt = (active_session.get("target") or "").strip()
         await ws.send_json({"type": "findings", "target": tgt, "list": _findings_for(tgt) if tgt else []})
 
+    async def _send_scope():
+        # Current engagement rules for the active chat's target, so the Rules box
+        # pre-fills and shows a live summary. Blank for a scope-free chat.
+        tgt = (active_session.get("target") or "").strip()
+        raw, summary = "", ""
+        if tgt and getattr(agent, "target", None) and agent.target.name == tgt:
+            raw = getattr(agent.target, "scope_raw", "") or ""
+            summary = getattr(agent.target, "scope_summary", "") or ""
+        await ws.send_json({"type": "scope", "target": tgt, "raw": raw, "summary": summary})
+
     async def _resync_target_if_changed(new_target):
         """A slash command (/target, /recon <other-site>, /program) can repoint
         session_context['target']. Attach that target to the CURRENT chat (the
@@ -1219,6 +1229,7 @@ async def ws_endpoint(ws: WebSocket):
             import traceback
             traceback.print_exception(type(exc), exc, exc.__traceback__)
 
+    await _send_scope()  # initial engagement rules for the active chat
     try:
         while True:
             msg = await ws.receive_json()
@@ -1360,6 +1371,25 @@ async def ws_endpoint(ws: WebSocket):
                 active_entries.clear()
                 _save_session(active_session)
                 await ws.send_json({"type": "chat_history", "target": active_session.get("target") or "", "entries": [], "session": active_session["id"]})
+            elif mtype == "get_scope":
+                await _send_scope()
+            elif mtype == "set_scope":
+                # Paste the program's scope/policy text → parse into enforced
+                # scope rules AND keep the verbatim text as binding RoE the model
+                # reads. Must run through the WS so the in-memory agent.target is
+                # updated (a bare REST write gets clobbered by the agent's saves).
+                raw = str(msg.get("raw", ""))
+                tgt = (active_session.get("target") or "").strip()
+                if tgt and getattr(agent, "target", None) and agent.target.name == tgt:
+                    try:
+                        from hellhound.core.tasks import set_scope
+                        set_scope(agent.target, raw)  # parses + saves the target
+                    except Exception as _e:
+                        print(f"[!] set_scope failed: {_e}")
+                    await _send_scope()
+                else:
+                    await ws.send_json({"type": "scope", "target": "", "raw": "", "summary": "",
+                                        "error": "Attach a target to this chat first, then set its rules."})
             elif mtype == "stop_turn":
                 # Cooperative cancel — the agent polls cancel_check at every tool
                 # boundary and bails out cleanly at the next one. Only honor Stop

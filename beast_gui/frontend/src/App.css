@@ -2269,3 +2269,19 @@
 }
 .fe-btn.ghost { background: transparent; color: var(--muted); }
 .fe-btn.ghost:hover { color: var(--text); }
+
+/* ── scope / rules of engagement box ──────────────────────────────────── */
+.tb-attach-btn.has-rules { border-color: #4caf6e; color: #4caf6e; }
+.rules-popover { max-width: 560px; }
+.rules-hint { font-size: 11.5px; color: var(--muted); margin: 2px 0 9px; line-height: 1.5; }
+.rules-textarea {
+  width: 100%; box-sizing: border-box; min-height: 150px; resize: vertical;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+  color: var(--text); font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px;
+  line-height: 1.5; padding: 9px 11px;
+}
+.rules-textarea:focus { outline: none; border-color: #ff8a5c; }
+.rules-summary {
+  margin-top: 8px; font-size: 11px; color: #4caf6e;
+  font-variant-numeric: tabular-nums;
+}

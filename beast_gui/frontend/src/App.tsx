@@ -326,6 +326,11 @@ export default function App() {
   const [attachOpen, setAttachOpen] = useState<boolean>(false); // "attach this chat to a program" panel
   const [attachProgram, setAttachProgram] = useState<string>("");
   const [attachTarget, setAttachTarget] = useState<string>("");
+  // Rules of engagement / scope box for the active chat's target.
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [rulesRaw, setRulesRaw] = useState("");          // persisted policy text
+  const [rulesSummary, setRulesSummary] = useState("");  // "N in-scope, M prohibited…"
+  const [rulesDraft, setRulesDraft] = useState("");      // textarea buffer
   const [scope, setScope] = useState<Scope>({ kind: "target", name: "default" });
   const [navView, setNavView] = useState<"chat" | "graph">(() => (LS.get("beast.navView") === "graph" ? "graph" : "chat"));
   const [input, setInput] = useState("");
@@ -390,6 +395,12 @@ export default function App() {
         const msg = JSON.parse(ev.data);
         switch (msg.type) {
           case "targets": setTargets(msg.list || []); break;
+          case "scope":
+            setRulesRaw(msg.raw || "");
+            setRulesSummary(msg.summary || "");
+            if (!rulesOpen) setRulesDraft(msg.raw || "");  // keep draft synced while closed
+            if (msg.error) toast(msg.error, "error");
+            break;
           case "sessions": {
             setSessions(msg.list || []);
             if (msg.active) {
@@ -885,6 +896,18 @@ export default function App() {
     setAttachOpen(true);
   }, [programs, hasTarget, activeTarget]);
 
+  // Open the rules box, fetching the latest persisted policy for this target.
+  const openRules = useCallback(() => {
+    wsRef.current?.send(JSON.stringify({ type: "get_scope" }));
+    setRulesDraft(rulesRaw);
+    setRulesOpen(true);
+  }, [rulesRaw]);
+  const saveRules = useCallback(() => {
+    wsRef.current?.send(JSON.stringify({ type: "set_scope", raw: rulesDraft }));
+    setRulesOpen(false);
+    toast(rulesDraft.trim() ? "Engagement rules saved — BEAST will respect them" : "Rules cleared", "success");
+  }, [rulesDraft, toast]);
+
   // Drag a chat onto a program → attach it (confirm first). A chat that already
   // has a target joins the program directly; a scope-free one opens the popover.
   const dropChatOnProgram = useCallback((sessionId: string, sessionTarget: string, programName: string, programLabel: string) => {
@@ -1283,6 +1306,12 @@ export default function App() {
                 <IcoLink /> Attach
               </button>
             )}
+            {hasTarget && (
+              <button className={`tb-attach-btn ${rulesRaw ? "has-rules" : ""}`} title="Scope & rules of engagement for this target" onClick={openRules}>
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3l7 4v5c0 4.4-3 7.3-7 9-4-1.7-7-4.6-7-9V7l7-4z"/></svg>
+                Rules{rulesRaw ? " ✓" : ""}
+              </button>
+            )}
             <button className={`tb-find-btn ${findOpen ? "active" : ""}`} title="Find in this chat (Ctrl+Shift+F)"
               onClick={() => setFindOpen((v) => !v)}>
               <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" strokeWidth="2"/><path stroke="currentColor" strokeWidth="2" strokeLinecap="round" d="M21 21l-4-4"/></svg>
@@ -1309,6 +1338,20 @@ export default function App() {
             <div className="attach-confirm-actions">
               <button className="attach-go" onClick={confirmPendingAttach}>Attach</button>
               <button className="attach-cancel" onClick={() => setPendingAttach(null)}>Cancel</button>
+            </div>
+          </div>
+        )}
+
+        {rulesOpen && (
+          <div className="attach-popover rules-popover">
+            <div className="attach-pop-title">Scope &amp; rules of engagement — {activeTarget}</div>
+            <p className="rules-hint">Paste the program's scope / policy text (copy it from the platform; formatting it with another model first is fine). BEAST parses it into enforced scope and reads it as binding rules — it won't do what the policy forbids.</p>
+            <textarea className="rules-textarea" autoFocus value={rulesDraft} placeholder={"e.g.\nIn scope: *.example.com\nOut of scope: shop.example.com\nNo automated scanning. No DoS. XSS is out of scope."}
+              onChange={(e) => setRulesDraft(e.target.value)} />
+            {rulesSummary && <div className="rules-summary">{rulesSummary}</div>}
+            <div className="attach-pop-actions">
+              <button className="attach-go" onClick={saveRules}>Save rules</button>
+              <button className="attach-cancel" onClick={() => setRulesOpen(false)}>Cancel</button>
             </div>
           </div>
         )}
