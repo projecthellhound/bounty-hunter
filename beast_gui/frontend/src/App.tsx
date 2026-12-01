@@ -292,6 +292,12 @@ const IcoUnlink = () => (
 
 export default function App() {
   const [entries, setEntries] = useState<Entry[]>([]);
+  const [toasts, setToasts] = useState<{ id: number; text: string; kind: "info" | "success" | "error" }[]>([]);
+  const toast = useCallback((text: string, kind: "info" | "success" | "error" = "info") => {
+    const id = Date.now() + Math.random();
+    setToasts((t) => [...t, { id, text, kind }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3200);
+  }, []);
   const [targets, setTargets] = useState<string[]>([]);
   const [activeTarget, setActiveTarget] = useState<string>("default");
   const [findings, setFindings] = useState<Finding[]>([]);
@@ -457,6 +463,7 @@ export default function App() {
             break;
           case "error":
             pushEntry({ kind: "log", logKind: "error", text: msg.text });
+            toast(msg.text || "Something went wrong", "error");
             setBusy(false); setStatusLabel("");
             break;
         }
@@ -594,11 +601,14 @@ export default function App() {
         // — a refused/failed delete must NOT strip the user's active target.
         if (data.status === "success") {
           if (name === activeTarget) wsRef.current?.send(JSON.stringify({ type: "switch_target", target: "" }));
+          toast(`Deleted ${name}`, "success");
+        } else {
+          toast(data.error === "refuse_private" ? "Can't delete a private target" : `Couldn't delete ${name}`, "error");
         }
         wsRef.current?.send(JSON.stringify({ type: "list_targets" }));
       })
-      .catch(() => {});
-  }, [activeTarget]);
+      .catch(() => toast(`Couldn't delete ${name}`, "error"));
+  }, [activeTarget, toast]);
 
   // Clicking a program (rather than one of its targets) broadens the
   // Findings/Knowledge-Graph view to the whole engagement, while chat still
@@ -663,16 +673,20 @@ export default function App() {
   }, []);
   const exportChat = useCallback((id: string) => {
     window.open(`${API}/api/sessions/export?id=${encodeURIComponent(id)}`, "_blank");
-  }, []);
+    toast("Exporting chat as Markdown…");
+  }, [toast]);
   const flagSession = useCallback((id: string, flags: { pinned?: boolean; archived?: boolean }) => {
     // Via the WS so the backend keeps the active session's in-memory copy in
     // sync (a bare REST write gets clobbered by the WS's next save).
     wsRef.current?.send(JSON.stringify({ type: "flag_session", id, ...flags }));
-  }, []);
+    if ("pinned" in flags) toast(flags.pinned ? "Pinned to top" : "Unpinned");
+    else if ("archived" in flags) toast(flags.archived ? "Chat archived" : "Chat restored");
+  }, [toast]);
   // Undo a mis-attach: remove this chat's target from its program(s).
   const detachFromProgram = useCallback((id: string) => {
     wsRef.current?.send(JSON.stringify({ type: "detach_session_from_program", id }));
-  }, []);
+    toast("Detached — chat is scope-free now");
+  }, [toast]);
 
   // Debounced full-text search across all conversations.
   useEffect(() => {
@@ -803,11 +817,13 @@ export default function App() {
     if (asset) {
       setNavView("chat");
       wsRef.current?.send(JSON.stringify({ type: "attach_current_to_program", target: asset, program: attachProgram }));
+      const label = programs.find((p) => p.name === attachProgram)?.display_name || attachProgram;
+      toast(label ? `Attached ${asset} to ${label}` : `Chat scoped to ${asset}`, "success");
     }
     setAttachOpen(false);
     setAttachTarget("");
     setAttachProgram("");
-  }, [attachTarget, attachProgram]);
+  }, [attachTarget, attachProgram, programs, toast]);
 
   // Open the attach popover, prefilling the program + the chat's current target.
   const openAttach = useCallback(() => {
@@ -836,9 +852,10 @@ export default function App() {
   const confirmPendingAttach = useCallback(() => {
     if (pendingAttach) {
       wsRef.current?.send(JSON.stringify({ type: "attach_session_to_program", id: pendingAttach.id, program: pendingAttach.program }));
+      toast(`Attached ${pendingAttach.target} to ${pendingAttach.label}`, "success");
     }
     setPendingAttach(null);
-  }, [pendingAttach]);
+  }, [pendingAttach, toast]);
 
   // Panel resize drag — track the mouse while a divider is held.
   useEffect(() => {
@@ -911,6 +928,11 @@ export default function App() {
   return (
     <div className={`app ${leftCollapsed ? "l-col" : ""} ${rightCollapsed ? "r-col" : ""} ${resizing ? "resizing" : ""}`}
       style={{ ["--left-w" as any]: `${leftW}px`, ["--right-w" as any]: `${rightW}px` }}>
+      <div className="toast-stack">
+        {toasts.map((t) => (
+          <div key={t.id} className={`toast ${t.kind}`} onClick={() => setToasts((all) => all.filter((x) => x.id !== t.id))}>{t.text}</div>
+        ))}
+      </div>
       {!leftCollapsed && (
         <div className={`resize-handle ${resizing === "left" ? "dragging" : ""}`} title="Drag to resize"
           style={{ left: `${leftW}px` }} onMouseDown={(e) => { e.preventDefault(); setResizing("left"); }} />

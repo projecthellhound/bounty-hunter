@@ -1115,8 +1115,9 @@
 .session-act svg { display: block; }
 .session-row:hover .session-act { opacity: 1; }
 .session-act:hover { color: var(--text, #e6e8eb); }
-/* A pinned chat keeps its pin visible (and tinted) even when not hovered. */
-.session-row.pinned .session-act.on { opacity: 0.95; color: #ffcf6a; }
+/* The pin indicator in the title is the persistent cue; the pin toggle button
+   follows normal hover visibility (just tinted when active) to avoid two pins. */
+.session-act.on { color: #ffcf6a; }
 .pin-dot { display: inline-flex; align-items: center; margin-right: 4px; color: #ffcf6a; vertical-align: -2px; }
 .archived-toggle {
   width: 100%; text-align: left; background: none; border: none;
@@ -2167,4 +2168,40 @@
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 45%;
+}
+
+/* ── toast notifications ──────────────────────────────────────────────── */
+.toast-stack {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-end;
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  cursor: pointer;
+  min-width: 180px;
+  max-width: 360px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--faint);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
+  animation: toastIn 0.18s ease;
+}
+/* Red stays reserved for findings — success is green, errors use amber. */
+.toast.success { border-left-color: #4caf6e; }
+.toast.error { border-left-color: #e0a84e; }
+.toast.info { border-left-color: var(--muted); }
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
 }
