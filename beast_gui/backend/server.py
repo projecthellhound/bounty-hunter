@@ -796,6 +796,7 @@ def _list_sessions() -> list:
                 "updated": s.get("updated", 0),
                 "pinned": bool(s.get("pinned", False)),
                 "archived": bool(s.get("archived", False)),
+                "folder": str(s.get("folder", "") or ""),
             })
         except Exception:
             continue
@@ -1349,6 +1350,8 @@ async def ws_endpoint(ws: WebSocket):
                         tgt_s["archived"] = bool(msg["archived"])
                         if tgt_s["archived"]:
                             tgt_s["pinned"] = False
+                    if "folder" in msg:
+                        tgt_s["folder"] = str(msg.get("folder") or "")[:40]
                     _save_session(tgt_s)
                     await ws.send_json({"type": "sessions", "list": _list_sessions(), "active": active_session["id"]})
             elif mtype == "list_targets":

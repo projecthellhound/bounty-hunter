@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Marked } from "marked";
 import { markedHighlight } from "marked-highlight";
 import hljs from "highlight.js/lib/common";
@@ -289,6 +289,11 @@ const IcoUnlink = () => (
     <path d="M16 7l1-1a5 5 0 0 1 7 7l-2 2M8 17l-1 1a5 5 0 0 1-7-7l2-2" /><path d="M4 4l16 16" />
   </svg>
 );
+const IcoFolder = () => (
+  <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+  </svg>
+);
 
 export default function App() {
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -303,8 +308,11 @@ export default function App() {
   const [findings, setFindings] = useState<Finding[]>([]);
   const [programs, setPrograms] = useState<ProgramMeta[]>([]);
   const [collapsedPrograms, setCollapsedPrograms] = useState<Set<string>>(new Set());
-  const [sessions, setSessions] = useState<{ id: string; title: string; target: string; updated: number; pinned?: boolean; archived?: boolean }[]>([]);
+  const [sessions, setSessions] = useState<{ id: string; title: string; target: string; updated: number; pinned?: boolean; archived?: boolean; folder?: string }[]>([]);
   const [showArchived, setShowArchived] = useState(false);
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
+  const [folderEditId, setFolderEditId] = useState("");   // session id whose folder input is open
+  const [folderDraft, setFolderDraft] = useState("");
   const [activeSession, setActiveSession] = useState<string>("");
   const [chatSearch, setChatSearch] = useState("");
   const [searchResults, setSearchResults] = useState<{ id: string; title: string; target: string; snippet?: string }[] | null>(null);
@@ -722,6 +730,16 @@ export default function App() {
     wsRef.current?.send(JSON.stringify({ type: "detach_session_from_program", id }));
     toast("Detached — chat is scope-free now");
   }, [toast]);
+  // Move a chat into a folder (or "" to remove it from its folder).
+  const moveToFolder = useCallback((id: string, folder: string) => {
+    wsRef.current?.send(JSON.stringify({ type: "flag_session", id, folder: folder.trim() }));
+    setFolderEditId("");
+    setFolderDraft("");
+    if (folder.trim()) toast(`Moved to “${folder.trim()}”`);
+  }, [toast]);
+  const toggleFolder = useCallback((name: string) => {
+    setCollapsedFolders((prev) => { const n = new Set(prev); n.has(name) ? n.delete(name) : n.add(name); return n; });
+  }, []);
 
   // Debounced full-text search across all conversations.
   useEffect(() => {
@@ -1065,44 +1083,77 @@ export default function App() {
                   {(() => {
                     const live = sessions.filter((s) => !s.archived);
                     const archived = sessions.filter((s) => s.archived);
+                    const allFolders = [...new Set(sessions.map((s) => (s.folder || "").trim()).filter(Boolean))].sort();
                     const row = (s: typeof sessions[number]) => (
-                      <div key={s.id} className={`session-row ${s.id === activeSession ? "active" : ""} ${s.pinned ? "pinned" : ""}`}
-                        draggable={renamingId !== s.id}
-                        onDragStart={(e) => { e.dataTransfer.setData("application/json", JSON.stringify({ id: s.id, target: s.target || "" })); e.dataTransfer.effectAllowed = "move"; }}
-                        title="Drag onto a program below to attach this chat">
-                        {renamingId === s.id ? (
-                          <input className="session-rename" autoFocus value={renameDraft}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            onBlur={() => renameSession(s.id, renameDraft)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") renameSession(s.id, renameDraft);
-                              if (e.key === "Escape") setRenamingId("");
-                            }} />
-                        ) : (
-                          <button className="session-open" onClick={() => switchSession(s.id)}
-                            onDoubleClick={() => { setRenamingId(s.id); setRenameDraft(s.title || ""); }}
-                            title={s.target ? `on ${s.target} — double-click to rename` : "scope-free chat — double-click to rename"}>
-                            <span className="session-name">{s.pinned && <span className="pin-dot"><IcoPin filled /></span>}{s.title || "New chat"}</span>
-                            {s.target ? <span className="session-target">{s.target}</span> : null}
-                          </button>
+                      <Fragment key={s.id}>
+                        <div className={`session-row ${s.id === activeSession ? "active" : ""} ${s.pinned ? "pinned" : ""}`}
+                          draggable={renamingId !== s.id}
+                          onDragStart={(e) => { e.dataTransfer.setData("application/json", JSON.stringify({ id: s.id, target: s.target || "" })); e.dataTransfer.effectAllowed = "move"; }}
+                          title="Drag onto a program below to attach this chat">
+                          {renamingId === s.id ? (
+                            <input className="session-rename" autoFocus value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onBlur={() => renameSession(s.id, renameDraft)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") renameSession(s.id, renameDraft);
+                                if (e.key === "Escape") setRenamingId("");
+                              }} />
+                          ) : (
+                            <button className="session-open" onClick={() => switchSession(s.id)}
+                              onDoubleClick={() => { setRenamingId(s.id); setRenameDraft(s.title || ""); }}
+                              title={s.target ? `on ${s.target} — double-click to rename` : "scope-free chat — double-click to rename"}>
+                              <span className="session-name">{s.pinned && <span className="pin-dot"><IcoPin filled /></span>}{s.title || "New chat"}</span>
+                              {s.target ? <span className="session-target">{s.target}</span> : null}
+                            </button>
+                          )}
+                          {!!s.target && programs.some((p) => p.targets.some((pt) => apexDomain(pt) === apexDomain(s.target))) && (
+                            <button className="session-act" title="Detach from program"
+                              onClick={(e) => { e.stopPropagation(); detachFromProgram(s.id); }}><IcoUnlink /></button>
+                          )}
+                          <button className={`session-act ${s.folder ? "on" : ""}`} title={s.folder ? `In “${s.folder}” — move` : "Move to folder"}
+                            onClick={(e) => { e.stopPropagation(); setFolderEditId(folderEditId === s.id ? "" : s.id); setFolderDraft(s.folder || ""); }}><IcoFolder /></button>
+                          {!s.archived && (
+                            <button className={`session-act ${s.pinned ? "on" : ""}`} title={s.pinned ? "Unpin" : "Pin to top"}
+                              onClick={(e) => { e.stopPropagation(); flagSession(s.id, { pinned: !s.pinned }); }}><IcoPin filled={s.pinned} /></button>
+                          )}
+                          <button className="session-act" title={s.archived ? "Unarchive" : "Archive"}
+                            onClick={(e) => { e.stopPropagation(); flagSession(s.id, { archived: !s.archived }); }}>{s.archived ? <IcoUnarchive /> : <IcoArchive />}</button>
+                          <button className="session-act" title="Export as Markdown" onClick={(e) => { e.stopPropagation(); exportChat(s.id); }}>↓</button>
+                          <button className="session-del" title="Delete chat" onClick={(e) => { e.stopPropagation(); deleteSession(s.id); }}>✕</button>
+                        </div>
+                        {folderEditId === s.id && (
+                          <div className="folder-edit-row">
+                            <input list="beast-folder-names" autoFocus placeholder="folder name…" value={folderDraft}
+                              onChange={(e) => setFolderDraft(e.target.value)}
+                              onKeyDown={(e) => { if (e.key === "Enter") moveToFolder(s.id, folderDraft); if (e.key === "Escape") setFolderEditId(""); }} />
+                            <button className="fe-btn" onClick={() => moveToFolder(s.id, folderDraft)}>Move</button>
+                            {s.folder && <button className="fe-btn ghost" onClick={() => moveToFolder(s.id, "")}>Remove</button>}
+                          </div>
                         )}
-                        {!!s.target && programs.some((p) => p.targets.some((pt) => apexDomain(pt) === apexDomain(s.target))) && (
-                          <button className="session-act" title="Detach from program"
-                            onClick={(e) => { e.stopPropagation(); detachFromProgram(s.id); }}><IcoUnlink /></button>
-                        )}
-                        {!s.archived && (
-                          <button className={`session-act ${s.pinned ? "on" : ""}`} title={s.pinned ? "Unpin" : "Pin to top"}
-                            onClick={(e) => { e.stopPropagation(); flagSession(s.id, { pinned: !s.pinned }); }}><IcoPin filled={s.pinned} /></button>
-                        )}
-                        <button className="session-act" title={s.archived ? "Unarchive" : "Archive"}
-                          onClick={(e) => { e.stopPropagation(); flagSession(s.id, { archived: !s.archived }); }}>{s.archived ? <IcoUnarchive /> : <IcoArchive />}</button>
-                        <button className="session-act" title="Export as Markdown" onClick={(e) => { e.stopPropagation(); exportChat(s.id); }}>↓</button>
-                        <button className="session-del" title="Delete chat" onClick={(e) => { e.stopPropagation(); deleteSession(s.id); }}>✕</button>
-                      </div>
+                      </Fragment>
                     );
+                    const grouped = new Map<string, typeof sessions>();
+                    const ungrouped: typeof sessions = [];
+                    for (const s of live) {
+                      const f = (s.folder || "").trim();
+                      if (f) { if (!grouped.has(f)) grouped.set(f, [] as any); grouped.get(f)!.push(s); }
+                      else ungrouped.push(s);
+                    }
                     return (
                       <>
-                        {live.map(row)}
+                        <datalist id="beast-folder-names">{allFolders.map((f) => <option key={f} value={f} />)}</datalist>
+                        {[...grouped.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([fname, items]) => {
+                          const col = collapsedFolders.has(fname);
+                          return (
+                            <div key={fname} className="folder-group">
+                              <button className="folder-head" onClick={() => toggleFolder(fname)}>
+                                <span className="folder-arrow">{col ? "▸" : "▾"}</span><IcoFolder /><span className="folder-name">{fname}</span><span className="folder-count">{items.length}</span>
+                              </button>
+                              {!col && items.map(row)}
+                            </div>
+                          );
+                        })}
+                        {ungrouped.map(row)}
                         {live.length === 0 && <div className="empty">no chats yet</div>}
                         {archived.length > 0 && (
                           <button className="archived-toggle" onClick={() => setShowArchived((v) => !v)}>

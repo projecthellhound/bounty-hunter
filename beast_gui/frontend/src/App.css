@@ -2242,3 +2242,30 @@
 .mcp-result { margin-top: 8px; font-size: 11.5px; }
 .mcp-result.ok { color: #4caf6e; }
 .mcp-result.err { color: #e0a84e; }
+
+/* ── chat folders ─────────────────────────────────────────────────────── */
+.folder-group { margin-bottom: 1px; }
+.folder-head {
+  display: flex; align-items: center; gap: 7px; width: 100%;
+  background: none; border: none; cursor: pointer;
+  color: var(--muted); font-family: inherit; font-size: 11.5px;
+  padding: 6px 10px; text-align: left;
+}
+.folder-head:hover { color: var(--text); }
+.folder-arrow { width: 9px; font-size: 9px; color: var(--faint); }
+.folder-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-count { color: var(--faint); font-size: 10px; }
+.folder-group .session-row { margin-left: 10px; }
+.folder-edit-row {
+  display: flex; gap: 6px; align-items: center; padding: 4px 10px 6px 20px;
+}
+.folder-edit-row input {
+  flex: 1; min-width: 0; background: var(--panel); border: 1px solid #ff8a5c;
+  border-radius: 6px; color: var(--text); font-size: 12px; padding: 4px 7px; font-family: inherit;
+}
+.fe-btn {
+  background: #ff8a5c; color: #1a1205; border: none; border-radius: 6px;
+  padding: 4px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+}
+.fe-btn.ghost { background: transparent; color: var(--muted); }
+.fe-btn.ghost:hover { color: var(--text); }
