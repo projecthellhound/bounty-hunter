@@ -1943,6 +1943,11 @@ interface CorsResult {
 }
 
 function CorsTesterModal({ initialUrl, onClose }: { initialUrl: string; onClose: () => void }) {
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [onClose]);
   const [url, setUrl] = useState(initialUrl);
   const [origin, setOrigin] = useState("https://beast-cors-poc.evil.example");
   const [method, setMethod] = useState("GET");
@@ -1976,10 +1981,11 @@ function CorsTesterModal({ initialUrl, onClose }: { initialUrl: string; onClose:
 
   const v = server?.verdict;
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal cors-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head"><span>CORS tester</span><button onClick={onClose}>✕</button></div>
-        <div className="modal-body">
+    <div className="fullpage-overlay">
+      <div className="fullpage cors-fullpage">
+        <div className="fullpage-head"><span>CORS tester</span><button className="fullpage-close" title="Close (Esc)" onClick={onClose}>✕</button></div>
+        <div className="fullpage-content">
+          <div className="fullpage-scroll cors-scroll">
           <p className="settings-hint">Paste a URL and probe it for a cross-origin misconfiguration — no separate PoC file, no leaving the app. The <b>server probe</b> spoofs an arbitrary <code>Origin</code> (which a browser can't) and reads the CORS response headers; the <b>live browser test</b> fires a real cross-origin <code>fetch</code> from this app's own origin (<code>{location.origin}</code>).</p>
           <div className="cors-form">
             <input className="cors-url" placeholder="https://target.tld/api/me" value={url} onChange={(e) => setUrl(e.target.value)}
@@ -2014,6 +2020,7 @@ function CorsTesterModal({ initialUrl, onClose }: { initialUrl: string; onClose:
             </table>
           )}
           {live && <div className={`cors-live ${live.ok ? "hit" : "miss"}`}>{live.note}</div>}
+          </div>
         </div>
       </div>
     </div>
@@ -2090,6 +2097,11 @@ interface DoctorData {
 }
 
 function SettingsModal({ onClose }: { onClose: () => void }) {
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [onClose]);
   const [cfg, setCfg] = useState<Config | null>(null);
   const [tab, setTab] = useState<SettingsTab>("models");
   const [keyProvider, setKeyProvider] = useState<string>("nvidia");
@@ -2248,17 +2260,19 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head"><span>Settings</span><button onClick={onClose}>✕</button></div>
-        <div className="modal-tabs">
-          {SETTINGS_TABS.map((t) => (
-            <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
-              {SETTINGS_TAB_LABELS[t]}
-            </button>
-          ))}
-        </div>
-        <div className="modal-body">
+    <div className="fullpage-overlay">
+      <div className="fullpage settings-fullpage">
+        <div className="fullpage-head"><span>Settings</span><button className="fullpage-close" title="Close (Esc)" onClick={onClose}>✕</button></div>
+        <div className="fullpage-main">
+          <nav className="fullpage-nav">
+            {SETTINGS_TABS.map((t) => (
+              <button key={t} className={`fullpage-nav-item ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
+                {SETTINGS_TAB_LABELS[t]}
+              </button>
+            ))}
+          </nav>
+          <div className="fullpage-content">
+            <div className="fullpage-scroll">
           {!cfg && <div className="empty">loading…</div>}
           {cfg && tab === "models" && (
             <>
@@ -2469,15 +2483,17 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
               <p className="settings-hint">Importing merges a backup over your current data (existing files are overwritten). Caches and logs aren't included in exports.</p>
             </>
           )}
-        </div>
-        <div className="modal-foot">
-          <span className="saved">{saved}</span>
-          {tab === "doctor" && (
-            <button className="ghost-btn" onClick={refreshDoctor} disabled={doctorLoading}>{doctorLoading ? "Checking…" : "Re-check"}</button>
-          )}
-          {(tab === "models" || tab === "profile" || tab === "behavior") && (
-            <button className="primary" onClick={saveConfig} disabled={!cfg}>Save</button>
-          )}
+            </div>
+            <div className="fullpage-foot">
+              <span className="saved">{saved}</span>
+              {tab === "doctor" && (
+                <button className="ghost-btn" onClick={refreshDoctor} disabled={doctorLoading}>{doctorLoading ? "Checking…" : "Re-check"}</button>
+              )}
+              {(tab === "models" || tab === "profile" || tab === "behavior") && (
+                <button className="primary" onClick={saveConfig} disabled={!cfg}>Save</button>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </div>
