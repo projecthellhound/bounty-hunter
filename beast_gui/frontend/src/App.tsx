@@ -2085,6 +2085,8 @@ interface CorsResult {
 // living inside the center column with the sidebar still visible.
 const TESTER_TOOLS = [
   { id: "repeater", label: "HTTP Repeater", sub: "send a raw request" },
+  { id: "headers", label: "Security Headers", sub: "response hardening grade" },
+  { id: "jwt", label: "JWT Inspector", sub: "decode & inspect a token" },
   { id: "cors", label: "CORS", sub: "cross-origin read access" },
 ] as const;
 type TesterTool = (typeof TESTER_TOOLS)[number]["id"];
@@ -2115,6 +2117,8 @@ function TesterView({ initialUrl, onClose }: { initialUrl: string; onClose: () =
         <div className="fullpage-content">
           <div className="fullpage-scroll tester-scroll">
             {tool === "repeater" && <RepeaterTool initialUrl={initialUrl} />}
+            {tool === "headers" && <SecHeadersTool initialUrl={initialUrl} />}
+            {tool === "jwt" && <JwtTool />}
             {tool === "cors" && <CorsTool initialUrl={initialUrl} />}
           </div>
         </div>
@@ -2426,6 +2430,181 @@ function RepeaterTool({ initialUrl }: { initialUrl: string }) {
           ) : <div className="cors-empty">Send a request to see the response headers and body.</div>}
         </div>
       </div>
+    </div>
+  );
+}
+
+// ── Security-headers grader ───────────────────────────────────────────────
+type HdrGrade = { name: string; level: "good" | "warn" | "bad" | "info"; value: string | null; note: string };
+function gradeSecurityHeaders(h: Record<string, string>, isHttps: boolean): HdrGrade[] {
+  const g = (k: string) => { // case-insensitive lookup
+    const hit = Object.keys(h).find((x) => x.toLowerCase() === k);
+    return hit ? h[hit] : null;
+  };
+  const out: HdrGrade[] = [];
+  const hsts = g("strict-transport-security");
+  out.push(hsts
+    ? { name: "Strict-Transport-Security", level: /max-age=\s*0(\b|;|$)/.test(hsts) ? "bad" : "good", value: hsts, note: /max-age=\s*0/.test(hsts) ? "max-age=0 disables HSTS." : "HSTS forces HTTPS on return visits." }
+    : { name: "Strict-Transport-Security", level: isHttps ? "bad" : "info", value: null, note: isHttps ? "Missing — downgrade/SSL-strip attacks are possible." : "Only meaningful over HTTPS." });
+  const csp = g("content-security-policy");
+  out.push(csp
+    ? { name: "Content-Security-Policy", level: /unsafe-inline|unsafe-eval/.test(csp) ? "warn" : "good", value: csp, note: /unsafe-inline|unsafe-eval/.test(csp) ? "Present but allows unsafe-inline/eval — weakens XSS protection." : "Restricts resource loading — strong XSS mitigation." }
+    : { name: "Content-Security-Policy", level: "bad", value: null, note: "Missing — no policy-level XSS/injection mitigation." });
+  const xfo = g("x-frame-options");
+  const frameAnc = csp && /frame-ancestors/i.test(csp);
+  out.push((xfo || frameAnc)
+    ? { name: "X-Frame-Options", level: "good", value: xfo || "(CSP frame-ancestors)", note: "Clickjacking is blocked." }
+    : { name: "X-Frame-Options", level: "warn", value: null, note: "Missing — page may be framable (clickjacking)." });
+  const xcto = g("x-content-type-options");
+  out.push((xcto || "").toLowerCase().includes("nosniff")
+    ? { name: "X-Content-Type-Options", level: "good", value: xcto, note: "MIME-sniffing disabled." }
+    : { name: "X-Content-Type-Options", level: "warn", value: xcto, note: "Set to 'nosniff' to stop MIME-type sniffing." });
+  const ref = g("referrer-policy");
+  out.push(ref
+    ? { name: "Referrer-Policy", level: "good", value: ref, note: "Controls referrer leakage." }
+    : { name: "Referrer-Policy", level: "info", value: null, note: "Missing — full URLs may leak to third parties." });
+  const pp = g("permissions-policy") || g("feature-policy");
+  out.push(pp
+    ? { name: "Permissions-Policy", level: "good", value: pp, note: "Restricts powerful browser features." }
+    : { name: "Permissions-Policy", level: "info", value: null, note: "Missing — camera/mic/geo etc. aren't restricted." });
+  const cookie = g("set-cookie");
+  if (cookie) {
+    const flags: string[] = [];
+    if (!/;\s*secure/i.test(cookie)) flags.push("Secure");
+    if (!/;\s*httponly/i.test(cookie)) flags.push("HttpOnly");
+    if (!/;\s*samesite/i.test(cookie)) flags.push("SameSite");
+    out.push(flags.length
+      ? { name: "Set-Cookie flags", level: "warn", value: cookie.split(";")[0] + " …", note: `Cookie missing: ${flags.join(", ")}.` }
+      : { name: "Set-Cookie flags", level: "good", value: cookie.split(";")[0] + " …", note: "Secure, HttpOnly and SameSite all set." });
+  }
+  const server = g("server"), xpb = g("x-powered-by");
+  if (server || xpb) out.push({ name: "Version disclosure", level: "info", value: [server, xpb].filter(Boolean).join(" · "), note: "Server/framework version is advertised — minor info leak." });
+  return out;
+}
+function SecHeadersTool({ initialUrl }: { initialUrl: string }) {
+  const [url, setUrl] = useState(initialUrl);
+  const [busy, setBusy] = useState(false);
+  const [grades, setGrades] = useState<HdrGrade[] | null>(null);
+  const [err, setErr] = useState("");
+
+  const run = async () => {
+    setBusy(true); setErr(""); setGrades(null);
+    try {
+      const r = await fetch(`${API}/api/http-send`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ method: "GET", url: url.trim(), insecure: true }),
+      });
+      const d = await r.json();
+      if (d.status === "success") setGrades(gradeSecurityHeaders(d.response.headers || {}, url.trim().startsWith("https://")));
+      else setErr(d.error || "request failed");
+    } catch (e: any) { setErr(String(e?.message || e)); }
+    finally { setBusy(false); }
+  };
+  const counts = grades ? grades.reduce((a, g) => { a[g.level] = (a[g.level] || 0) + 1; return a; }, {} as Record<string, number>) : null;
+
+  return (
+    <div className="cors-tool">
+      <div className="cors-intro">
+        <h2>Security Headers</h2>
+        <p>Fetch a URL and grade its response hardening — HSTS, CSP, framing, MIME-sniffing, referrer, permissions and cookie flags — so you can spot a missing protection at a glance.</p>
+      </div>
+      <div className="cors-bar">
+        <input className="cors-url" placeholder="https://target.tld/" value={url} autoFocus
+          onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") run(); }} style={{ borderRadius: "9px 0 0 9px" }} />
+        <button className="cors-send" disabled={busy || !url.trim()} onClick={run}>{busy ? "Checking…" : "Check"}</button>
+      </div>
+      {err && <div className="cors-err">{err}</div>}
+      {counts && (
+        <div className="sh-summary">
+          <span className="sh-pill good">{counts.good || 0} good</span>
+          <span className="sh-pill warn">{counts.warn || 0} warn</span>
+          <span className="sh-pill bad">{counts.bad || 0} missing/bad</span>
+          <span className="sh-pill info">{counts.info || 0} info</span>
+        </div>
+      )}
+      {grades && grades.map((g) => (
+        <div key={g.name} className={`sh-row lvl-${g.level}`}>
+          <span className={`sh-dot lvl-${g.level}`} />
+          <div className="sh-body">
+            <div className="sh-name">{g.name} {g.value == null && <span className="sh-absent">— missing —</span>}</div>
+            {g.value != null && <div className="sh-val">{g.value}</div>}
+            <div className="sh-note">{g.note}</div>
+          </div>
+        </div>
+      ))}
+      {!grades && !err && <div className="cors-empty">Enter a URL and Check to grade its security headers.</div>}
+    </div>
+  );
+}
+
+// ── JWT inspector ─────────────────────────────────────────────────────────
+function b64urlDecode(s: string): string {
+  let t = s.replace(/-/g, "+").replace(/_/g, "/");
+  t += "=".repeat((4 - (t.length % 4)) % 4);
+  return decodeURIComponent(atob(t).split("").map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2)).join(""));
+}
+function JwtTool() {
+  const [token, setToken] = useState("");
+  const parsed = useMemo(() => {
+    const t = token.trim();
+    if (!t) return null;
+    const parts = t.split(".");
+    if (parts.length < 2) return { error: "Not a JWT — expected header.payload.signature." };
+    try {
+      const header = JSON.parse(b64urlDecode(parts[0]));
+      const payload = JSON.parse(b64urlDecode(parts[1]));
+      const flags: { level: "bad" | "warn" | "info"; msg: string }[] = [];
+      const alg = String(header.alg || "");
+      if (/^none$/i.test(alg)) flags.push({ level: "bad", msg: "alg: none — if the server honors this, the signature is skipped entirely (auth bypass)." });
+      if (/^HS/i.test(alg)) flags.push({ level: "info", msg: `${alg} is symmetric (HMAC) — test for a weak/guessable secret and for alg-confusion (RS→HS).` });
+      if (payload.exp == null) flags.push({ level: "warn", msg: "No exp claim — the token never expires." });
+      else if (Number(payload.exp) * 1000 < Date.now()) flags.push({ level: "info", msg: "Token is expired (exp in the past)." });
+      if (!parts[2]) flags.push({ level: "warn", msg: "No signature segment present." });
+      return { header, payload, flags, sig: parts[2] || "" };
+    } catch (e: any) {
+      return { error: "Couldn't decode — the header/payload isn't valid base64url JSON." };
+    }
+  }, [token]);
+
+  const ts = (v: any) => (typeof v === "number" ? `${v}  (${new Date(v * 1000).toISOString()})` : String(v));
+
+  return (
+    <div className="cors-tool">
+      <div className="cors-intro">
+        <h2>JWT Inspector</h2>
+        <p>Paste a JSON Web Token to decode its header and claims locally (nothing leaves the app) and flag common weaknesses — <code>alg:none</code>, no expiry, symmetric signing.</p>
+      </div>
+      <textarea className="rep-area jwt-input" rows={4} placeholder="eyJhbGciOi… . eyJzdWIiOi… . signature" value={token} onChange={(e) => setToken(e.target.value)} />
+      {parsed && "error" in parsed && parsed.error && <div className="cors-err">{parsed.error}</div>}
+      {parsed && !("error" in parsed) && (
+        <>
+          {parsed.flags.length > 0 && (
+            <div className="jwt-flags">
+              {parsed.flags.map((f, i) => (
+                <div key={i} className={`sh-row lvl-${f.level}`}><span className={`sh-dot lvl-${f.level}`} /><div className="sh-body"><div className="sh-note">{f.msg}</div></div></div>
+              ))}
+            </div>
+          )}
+          <div className="rep-cols">
+            <div className="rep-col">
+              <div className="cors-pane-head">Header</div>
+              <pre className="rep-resp-body jwt-json">{JSON.stringify(parsed.header, null, 2)}</pre>
+            </div>
+            <div className="rep-col">
+              <div className="cors-pane-head">Payload (claims)</div>
+              <div className="jwt-claims">
+                {Object.entries(parsed.payload).map(([k, v]) => (
+                  <div className="cors-hline" key={k}>
+                    <span className="cors-hname">{k}</span>
+                    <span className="cors-hval">{["exp", "iat", "nbf"].includes(k) ? ts(v) : (typeof v === "object" ? JSON.stringify(v) : String(v))}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+      {!token.trim() && <div className="cors-empty">Paste a token above to decode it.</div>}
     </div>
   );
 }
