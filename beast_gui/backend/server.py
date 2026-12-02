@@ -1689,9 +1689,29 @@ async def brain_proxy(path: str, request: Request):
 
 
 # ── serve the built frontend from this same process ───────────────────────
+class _SPAStaticFiles(StaticFiles):
+    """StaticFiles with a proper single-page-app caching policy.
+
+    index.html must always be revalidated so a returning browser never boots
+    a stale shell that still points at the previous build's hashed assets
+    (the "I rebuilt but still see the old UI" cache trap). The /assets/* files
+    are content-hashed, so they're safe to cache forever.
+    """
+    async def get_response(self, path, scope):
+        resp = await super().get_response(path, scope)
+        ctype = resp.headers.get("content-type", "")
+        if "text/html" in ctype:
+            resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+            resp.headers["Pragma"] = "no-cache"
+            resp.headers["Expires"] = "0"
+        elif path and path.startswith("assets/"):
+            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return resp
+
+
 _FRONTEND_DIST = _REPO_ROOT / "beast_gui" / "frontend" / "dist"
 if _FRONTEND_DIST.is_dir():
-    app.mount("/", StaticFiles(directory=str(_FRONTEND_DIST), html=True), name="frontend")
+    app.mount("/", _SPAStaticFiles(directory=str(_FRONTEND_DIST), html=True), name="frontend")
 
 
 def _resolve_port() -> int:
