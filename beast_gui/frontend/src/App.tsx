@@ -332,7 +332,7 @@ export default function App() {
   const [rulesSummary, setRulesSummary] = useState("");  // "N in-scope, M prohibited…"
   const [rulesDraft, setRulesDraft] = useState("");      // textarea buffer
   const [scope, setScope] = useState<Scope>({ kind: "target", name: "default" });
-  const [navView, setNavView] = useState<"chat" | "graph" | "settings" | "cors">(() => (LS.get("beast.navView") === "graph" ? "graph" : "chat"));
+  const [navView, setNavView] = useState<"chat" | "graph" | "settings" | "tester">(() => (LS.get("beast.navView") === "graph" ? "graph" : "chat"));
   const [input, setInput] = useState("");
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -797,7 +797,7 @@ export default function App() {
         if (paletteOpen) { setPaletteOpen(false); return; }
         if (findOpen) { setFindOpen(false); setFindQuery(""); return; }
         if (busy) { stopTurn(); return; }
-        if (navView === "settings" || navView === "cors") { setNavView("chat"); return; }
+        if (navView === "settings" || navView === "tester") { setNavView("chat"); return; }
         if (report) { setReport(null); return; }
         if (attachOpen) { setAttachOpen(false); return; }
         if (searchOpen) { setSearchOpen(false); setChatSearch(""); return; }
@@ -961,6 +961,7 @@ export default function App() {
       { group: "Actions", label: "Search chats", hint: "Ctrl+F", run: () => setSearchOpen(true) },
       { group: "Actions", label: "Findings workspace", run: () => setNavView("chat") },
       { group: "Actions", label: "Brain (knowledge graph)", run: () => setNavView("graph") },
+      { group: "Actions", label: "Tester (CORS & security tools)", run: () => setNavView("tester") },
       { group: "Actions", label: "Settings", run: () => setNavView("settings") },
     ];
     for (const s of sessions) items.push({ group: "Chats", label: s.title || "New chat", hint: s.target || "scope-free", run: () => switchSession(s.id) });
@@ -1067,6 +1068,10 @@ export default function App() {
               <button className={`nav-item ${navView === "graph" ? "active" : ""}`} onClick={() => setNavView("graph")} title="Knowledge graph (Brain)">
                 <svg className="nav-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="6" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.8"/><circle cx="6" cy="17" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.8"/><circle cx="18" cy="17" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.8"/><path stroke="currentColor" strokeWidth="1.8" d="M11 8l-4 7M13 8l4 7M8 17h8"/></svg>
                 <span>Brain</span>
+              </button>
+              <button className={`nav-item ${navView === "tester" ? "active" : ""}`} onClick={() => setNavView("tester")} title="Tester — CORS & security test tools">
+                <svg className="nav-ic" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" d="M9 3h6M10 3v5.5L5.5 17a2 2 0 0 0 1.8 3h9.4a2 2 0 0 0 1.8-3L14 8.5V3"/><path stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" d="M8 14h8"/></svg>
+                <span>Tester</span>
               </button>
               <button className={`nav-item ${navView === "settings" ? "active" : ""}`} onClick={() => setNavView("settings")} title="Settings & API keys">
                 <svg className="nav-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="2"/><path fill="none" stroke="currentColor" strokeWidth="1.6" d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>
@@ -1289,8 +1294,8 @@ export default function App() {
       <main className="center">
         {navView === "settings" ? (
           <SettingsModal onClose={() => setNavView("chat")} />
-        ) : navView === "cors" ? (
-          <CorsTesterModal initialUrl={hasTarget ? `https://${activeTarget}/` : ""} onClose={() => setNavView("chat")} />
+        ) : navView === "tester" ? (
+          <TesterView initialUrl={hasTarget ? `https://${activeTarget}/` : ""} onClose={() => setNavView("chat")} />
         ) : (
         <>
         <header className="topbar">
@@ -1317,10 +1322,6 @@ export default function App() {
                 Rules{rulesRaw ? " ✓" : ""}
               </button>
             )}
-            <button className="tb-attach-btn" title="CORS tester — probe a URL for cross-origin misconfig (like Burp Repeater)" onClick={() => setNavView("cors")}>
-              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 2.5 15 0 18M12 3c-2.5 2.5-2.5 15 0 18"/></svg>
-              CORS
-            </button>
             <button className={`tb-find-btn ${findOpen ? "active" : ""}`} title="Find in this chat (Ctrl+Shift+F)"
               onClick={() => setFindOpen((v) => !v)}>
               <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" strokeWidth="2"/><path stroke="currentColor" strokeWidth="2" strokeLinecap="round" d="M21 21l-4-4"/></svg>
@@ -1946,12 +1947,48 @@ interface CorsResult {
   verdict: { vulnerable: boolean; severity: string; reason: string };
 }
 
-function CorsTesterModal({ initialUrl, onClose }: { initialUrl: string; onClose: () => void }) {
+// The Tester workspace — a home for active security-test tools (CORS today,
+// more to come). Mirrors Settings: a left tool rail + a roomy content pane,
+// living inside the center column with the sidebar still visible.
+const TESTER_TOOLS = [
+  { id: "cors", label: "CORS", sub: "cross-origin read access" },
+] as const;
+type TesterTool = (typeof TESTER_TOOLS)[number]["id"];
+
+function TesterView({ initialUrl, onClose }: { initialUrl: string; onClose: () => void }) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
+  const [tool, setTool] = useState<TesterTool>("cors");
+  return (
+    <div className="page-view tester-view">
+      <div className="fullpage-head">
+        <span>Tester <span className="cors-sub">active security-test tools</span></span>
+        <button className="fullpage-close" title="Close (Esc)" onClick={onClose}>✕</button>
+      </div>
+      <div className="fullpage-main">
+        <nav className="fullpage-nav">
+          {TESTER_TOOLS.map((t) => (
+            <button key={t.id} className={`fullpage-nav-item tester-nav-item ${tool === t.id ? "active" : ""}`} onClick={() => setTool(t.id)}>
+              <span className="tester-nav-label">{t.label}</span>
+              <span className="tester-nav-sub">{t.sub}</span>
+            </button>
+          ))}
+          <div className="tester-nav-soon">More tools coming</div>
+        </nav>
+        <div className="fullpage-content">
+          <div className="fullpage-scroll tester-scroll">
+            {tool === "cors" && <CorsTool initialUrl={initialUrl} />}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CorsTool({ initialUrl }: { initialUrl: string }) {
   const [url, setUrl] = useState(initialUrl);
   const [origin, setOrigin] = useState("https://beast-cors-poc.evil.example");
   const [method, setMethod] = useState("GET");
@@ -1992,12 +2029,11 @@ function CorsTesterModal({ initialUrl, onClose }: { initialUrl: string; onClose:
     </div>
   );
   return (
-    <div className="page-view cors-view">
-      <div className="fullpage-head">
-        <span>CORS tester <span className="cors-sub">cross-origin misconfig · Repeater-style</span></span>
-        <button className="fullpage-close" title="Close (Esc)" onClick={onClose}>✕</button>
-      </div>
-      <div className="cors-body">
+    <div className="cors-tool">
+        <div className="cors-intro">
+          <h2>CORS tester</h2>
+          <p>Probe a URL for cross-origin read access. The server sends a spoofed <code>Origin</code> a browser can’t fake and inspects the <code>Access-Control-*</code> reply; the live test fires a real cross-origin <code>fetch()</code> from this app’s own origin.</p>
+        </div>
         {/* request bar — method · url · send */}
         <div className="cors-bar">
           <select className="cors-method" value={method} onChange={(e) => setMethod(e.target.value)}>
@@ -2053,7 +2089,6 @@ function CorsTesterModal({ initialUrl, onClose }: { initialUrl: string; onClose:
         )}
 
         {live && <div className={`cors-live ${live.ok ? "hit" : "miss"}`}>{live.note}</div>}
-      </div>
     </div>
   );
 }
