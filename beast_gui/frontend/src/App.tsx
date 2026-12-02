@@ -2374,6 +2374,74 @@ function ToolsView({ activeTarget, targets, toolRuns, runTool, onClose }: {
   );
 }
 
+// Known option sets for params the JSON-schema leaves as free text — rendered
+// as toggle chips / dropdowns instead of a text box. Keyed "<tool>.<param>"
+// (specific) or "<param>" (applies to every tool with that param).
+const TOOL_OPTION_PRESETS: Record<string, { options: string[]; multi?: boolean }> = {
+  "severity": { options: ["info", "low", "medium", "high", "critical"], multi: true },
+  "nuclei_scan.tags": { options: ["cve", "exposure", "misconfiguration", "takeover", "default-login", "panel", "config", "tech", "sqli", "xss", "rce", "lfi", "ssrf", "redirect", "xxe", "ssti", "disclosure", "backup", "debug", "token", "auth-bypass"], multi: true },
+};
+const presetFor = (tool: string, k: string) => TOOL_OPTION_PRESETS[`${tool}.${k}`] || TOOL_OPTION_PRESETS[k];
+
+// One result object → a compact human line (severity badge + title + location).
+function toolResultLine(o: any): React.ReactNode {
+  if (o == null || typeof o !== "object") return <span className="tc-rloc">{String(o)}</span>;
+  const sev = o.severity || o.sev;
+  const title = o.title || o.name || o.template || o.template_id || o.id || o.kind || o.type || o.matcher_name;
+  const loc = o.url || o.endpoint || o.host || o.matched || o.matched_at || o.location || o.path || o.value || o.subdomain;
+  if (!sev && !title && !loc) return <span className="tc-rloc">{JSON.stringify(o).slice(0, 140)}</span>;
+  return <>
+    {sev && <span className={`sev sev-${String(sev).toLowerCase()}`}>{String(sev)}</span>}
+    {title && <span className="tc-rtitle">{String(title)}</span>}
+    {loc && <span className="tc-rloc">{String(loc)}</span>}
+  </>;
+}
+
+function ToolResultView({ result }: { result: any }) {
+  const [raw, setRaw] = useState(false);
+  if (result == null) return null;
+  if (typeof result !== "object") return <div className="tc-rnote">{String(result)}</div>;
+  const err = typeof result.error === "string" ? result.error : "";
+  const note = typeof result.note === "string" ? result.note : "";
+  const skip = new Set(["error", "note"]);
+  return (
+    <div className="tc-rview">
+      <button className="tc-rtoggle" onClick={() => setRaw((r) => !r)}>{raw ? "← formatted" : "raw JSON"}</button>
+      {raw ? <pre className="tc-result">{JSON.stringify(result, null, 2)}</pre> : <>
+        {err && <div className="tc-rerr">{err}</div>}
+        {note && <div className="tc-rnote">{note}</div>}
+        {Object.entries(result).map(([k, v]) => {
+          if (skip.has(k)) return null;
+          if (Array.isArray(v)) {
+            if (v.length === 0) return null;
+            const strs = v.every((x) => x == null || typeof x !== "object");
+            const cap = strs ? 120 : 60;
+            return (
+              <div className="tc-rblock" key={k}>
+                <div className="tc-rlabel">{k.replace(/_/g, " ")} <span className="tc-rcount">{v.length}</span></div>
+                {strs
+                  ? <div className="tc-rchips">{v.slice(0, cap).map((x, i) => <span className="tc-rchip" key={i}>{String(x)}</span>)}</div>
+                  : <div className="tc-rlist">{v.slice(0, cap).map((o, i) => <div className="tc-ritem" key={i}>{toolResultLine(o)}</div>)}</div>}
+                {v.length > cap && <div className="tc-rmore">+{v.length - cap} more — see raw JSON</div>}
+              </div>
+            );
+          }
+          if (v && typeof v === "object") {
+            return (
+              <div className="tc-rblock" key={k}>
+                <div className="tc-rlabel">{k.replace(/_/g, " ")}</div>
+                <div className="tc-rkv">{Object.entries(v).map(([kk, vv]) => <div className="tc-rrow" key={kk}><span>{kk}</span><span>{typeof vv === "object" ? JSON.stringify(vv) : String(vv)}</span></div>)}</div>
+              </div>
+            );
+          }
+          if (v === "" || v == null) return null;
+          return <div className="tc-rrow solo" key={k}><span>{k.replace(/_/g, " ")}</span><span>{String(v)}</span></div>;
+        })}
+      </>}
+    </div>
+  );
+}
+
 function ToolCard({ spec, target, runTool, toolRuns }: {
   spec: ToolSpecJson; target: string;
   runTool: (tool: string, args: Record<string, any>, target: string) => string;
@@ -2385,7 +2453,12 @@ function ToolCard({ spec, target, runTool, toolRuns }: {
   const [open, setOpen] = useState(false);
   const [args, setArgs] = useState<Record<string, any>>(() => {
     const init: Record<string, any> = {};
-    for (const [k, v] of Object.entries(props)) if ((v as any).default !== undefined) init[k] = (v as any).default;
+    for (const [k, v] of Object.entries(props)) {
+      const d = (v as any).default;
+      if (d === undefined) continue;
+      const preset = presetFor(spec.name, k);
+      init[k] = preset?.multi && typeof d === "string" ? d.split(",").map((s) => s.trim()).filter(Boolean) : d;
+    }
     return init;
   });
   const [runId, setRunId] = useState<string | null>(null);
@@ -2394,7 +2467,12 @@ function ToolCard({ spec, target, runTool, toolRuns }: {
 
   const set = (k: string, val: any) => setArgs((a) => ({ ...a, [k]: val }));
   const fire = () => {
-    const finalArgs = { ...args };
+    const finalArgs: Record<string, any> = {};
+    for (const [k, v] of Object.entries(args)) {
+      const preset = presetFor(spec.name, k);
+      if (preset?.multi && Array.isArray(v)) { if (v.length) finalArgs[k] = v.join(","); }
+      else if (v !== "" && v != null) finalArgs[k] = v;
+    }
     // auto-fill the tool's target-ish param from the shared Target field
     for (const k of Object.keys(props)) if (targetKeys.includes(k) && !finalArgs[k] && target) finalArgs[k] = target;
     setRunId(runTool(spec.name, finalArgs, target));
@@ -2402,9 +2480,22 @@ function ToolCard({ spec, target, runTool, toolRuns }: {
   };
 
   const control = (k: string, p: any) => {
+    const preset = presetFor(spec.name, k);
+    if (preset) {
+      const sel: string[] = Array.isArray(args[k]) ? args[k] : (typeof args[k] === "string" && args[k] ? args[k].split(",").map((s: string) => s.trim()).filter(Boolean) : []);
+      if (preset.multi) return (
+        <div className="tc-chips">
+          {preset.options.map((o) => {
+            const on = sel.includes(o);
+            return <button type="button" key={o} className={`tc-chip ${on ? "on" : ""}`} onClick={() => set(k, on ? sel.filter((x) => x !== o) : [...sel, o])}>{o}</button>;
+          })}
+        </div>
+      );
+      return <select value={args[k] ?? ""} onChange={(e) => set(k, e.target.value)}><option value="">—</option>{preset.options.map((o) => <option key={o} value={o}>{o}</option>)}</select>;
+    }
     const enumv = p.enum as any[] | undefined;
     if (enumv) return <select value={args[k] ?? ""} onChange={(e) => set(k, e.target.value)}><option value="">—</option>{enumv.map((o) => <option key={String(o)} value={String(o)}>{String(o)}</option>)}</select>;
-    if (p.type === "boolean") return <label className="tc-chk"><input type="checkbox" checked={!!args[k]} onChange={(e) => set(k, e.target.checked)} /> on</label>;
+    if (p.type === "boolean") return <button type="button" className={`tc-switch ${args[k] ? "on" : ""}`} onClick={() => set(k, !args[k])} aria-pressed={!!args[k]}><span /></button>;
     if (p.type === "integer" || p.type === "number") return <input type="number" value={args[k] ?? ""} onChange={(e) => set(k, e.target.value === "" ? "" : Number(e.target.value))} />;
     const isTgt = targetKeys.includes(k);
     return <input value={args[k] ?? ""} placeholder={isTgt ? "(uses Target above)" : ""} onChange={(e) => set(k, e.target.value)} />;
@@ -2440,7 +2531,7 @@ function ToolCard({ spec, target, runTool, toolRuns }: {
                 if (ev.type === "tool_start") return <div key={i} className="tc-line k-status">▸ {ev.tool}</div>;
                 return null;
               })}
-              {run.done && <pre className="tc-result">{typeof run.result === "string" ? run.result : JSON.stringify(run.result, null, 2)}</pre>}
+              {run.done && <ToolResultView result={run.result} />}
               {busy && <div className="tc-line k-status">running…</div>}
             </div>
           )}
