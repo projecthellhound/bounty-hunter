@@ -343,7 +343,7 @@ export default function App() {
   const [rulesSummary, setRulesSummary] = useState("");  // "N in-scope, M prohibited…"
   const [rulesDraft, setRulesDraft] = useState("");      // textarea buffer
   const [scope, setScope] = useState<Scope>({ kind: "target", name: "default" });
-  const [navView, setNavView] = useState<"chat" | "graph" | "settings" | "tester">(() => (LS.get("beast.navView") === "graph" ? "graph" : "chat"));
+  const [navView, setNavView] = useState<"chat" | "graph" | "settings" | "tester" | "findings">(() => (LS.get("beast.navView") === "graph" ? "graph" : "chat"));
   // Settings can be opened straight to a tab/provider (from the model switcher's
   // "add a key" rows) instead of always landing on Models.
   const [settingsInitialTab, setSettingsInitialTab] = useState<string | null>(null);
@@ -689,6 +689,9 @@ export default function App() {
   }, []);
 
   const switchTarget = useCallback((name: string) => {
+    // Picking a target always lands you in its chat — even from the Tester /
+    // Settings / Brain / Findings views (was leaving you stuck on that tab).
+    setNavView("chat");
     wsRef.current?.send(JSON.stringify({ type: "switch_target", target: name }));
     setScope({ kind: "target", name });
     setUserScrolled(false);
@@ -723,6 +726,7 @@ export default function App() {
   // multi-target chat session — so it auto-picks one to land on: whichever
   // of the program's targets is already active, else its first.
   const selectProgram = useCallback((program: ProgramMeta) => {
+    setNavView("chat");
     setScope({ kind: "program", name: program.name });
     const land = program.targets.includes(activeTarget) ? activeTarget : program.targets[0];
     if (land && land !== activeTarget) {
@@ -851,7 +855,7 @@ export default function App() {
         if (paletteOpen) { setPaletteOpen(false); return; }
         if (findOpen) { setFindOpen(false); setFindQuery(""); return; }
         if (busy) { stopTurn(); return; }
-        if (navView === "settings" || navView === "tester") { setNavView("chat"); return; }
+        if (navView === "settings" || navView === "tester" || navView === "findings") { setNavView("chat"); return; }
         if (report) { setReport(null); return; }
         if (attachOpen) { setAttachOpen(false); return; }
         if (searchOpen) { setSearchOpen(false); setChatSearch(""); return; }
@@ -1013,7 +1017,8 @@ export default function App() {
     const items: PItem[] = [
       { group: "Actions", label: "New chat", hint: "Ctrl+N", run: () => newChat() },
       { group: "Actions", label: "Search chats", hint: "Ctrl+F", run: () => setSearchOpen(true) },
-      { group: "Actions", label: "Findings workspace", run: () => setNavView("chat") },
+      { group: "Actions", label: "Chat workspace", run: () => setNavView("chat") },
+      { group: "Actions", label: "Findings (per target/program)", run: () => setNavView("findings") },
       { group: "Actions", label: "Brain (knowledge graph)", run: () => setNavView("graph") },
       { group: "Actions", label: "Tester (CORS & security tools)", run: () => setNavView("tester") },
       { group: "Actions", label: "Settings", run: () => setNavView("settings") },
@@ -1115,8 +1120,12 @@ export default function App() {
                 <svg className="nav-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" strokeWidth="2"/><path stroke="currentColor" strokeWidth="2" strokeLinecap="round" d="M21 21l-4-4"/></svg>
                 <span>Search</span>
               </button>
-              <button className={`nav-item ${navView === "chat" ? "active" : ""}`} onClick={() => setNavView("chat")} title="Chat workspace & findings">
+              <button className={`nav-item ${navView === "chat" ? "active" : ""}`} onClick={() => setNavView("chat")} title="Chat workspace">
                 <svg className="nav-ic" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="M4 5h16v11H7l-3 3z"/></svg>
+                <span>Chat</span>
+              </button>
+              <button className={`nav-item ${navView === "findings" ? "active" : ""}`} onClick={() => setNavView("findings")} title="Findings — verified issues per target/program">
+                <svg className="nav-ic" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" d="M12 3l7 4v5c0 4.4-3 7.3-7 9-4-1.7-7-4.6-7-9V7l7-4z"/><path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" d="M9.2 12l2 2 3.6-3.8"/></svg>
                 <span>Findings</span>
               </button>
               <button className={`nav-item ${navView === "graph" ? "active" : ""}`} onClick={() => setNavView("graph")} title="Knowledge graph (Brain)">
@@ -1351,6 +1360,11 @@ export default function App() {
             onClose={() => { setNavView("chat"); setSettingsInitialTab(null); setSettingsInitialProvider(null); }} />
         ) : navView === "tester" ? (
           <TesterView initialUrl={hasTarget ? `https://${activeTarget}/` : ""} onClose={() => setNavView("chat")} />
+        ) : navView === "findings" ? (
+          <FindingsView programs={programs} targets={targets} activeTarget={activeTarget}
+            onOpenChat={(t) => switchTarget(t)}
+            onViewReport={(f, t) => setReport({ title: f.title || "report", file: f.report!, target: t })}
+            onClose={() => setNavView("chat")} />
         ) : (
         <>
         <header className="topbar">
@@ -2210,6 +2224,116 @@ function CorsTool({ initialUrl }: { initialUrl: string }) {
         )}
 
         {live && <div className={`cors-live ${live.ok ? "hit" : "miss"}`}>{live.note}</div>}
+    </div>
+  );
+}
+
+// A dedicated Findings browser: pick a program (whole engagement) or a single
+// target on the left, read its verified findings on the right. Separate from
+// the live chat — fetches over REST so it never disturbs the active session.
+function FindingsView({ programs, targets, activeTarget, onOpenChat, onViewReport, onClose }: {
+  programs: ProgramMeta[]; targets: string[]; activeTarget: string;
+  onOpenChat: (target: string) => void;
+  onViewReport: (f: Finding, target: string) => void;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [onClose]);
+  // Group targets into programs the SAME way the sidebar does: a program owns
+  // its registered targets plus any loose subdomain of the same site, and
+  // empty programs (incl. stale/duplicate test ones) are hidden.
+  const progOf = new Map<string, string>();
+  for (const p of programs) for (const t of p.targets) if (targets.includes(t)) progOf.set(apexDomain(t), p.name);
+  const inProgram = new Set(programs.flatMap((p) => p.targets.filter((t) => targets.includes(t))));
+  const attached = new Map<string, string[]>();
+  const loose: string[] = [];
+  for (const t of targets) {
+    if (inProgram.has(t)) continue;
+    const pn = progOf.get(apexDomain(t));
+    if (pn) { const a = attached.get(pn) || []; a.push(t); attached.set(pn, a); }
+    else loose.push(t);
+  }
+  const progGroups = programs
+    .map((p) => ({ p, mine: [...new Set([...p.targets.filter((t) => targets.includes(t)), ...(attached.get(p.name) || [])])].sort((a, b) => a.length - b.length || a.localeCompare(b)) }))
+    .filter((g) => g.mine.length > 0);
+  const [sel, setSel] = useState<{ kind: "target" | "program"; name: string }>(
+    () => activeTarget ? { kind: "target", name: activeTarget } : programs[0] ? { kind: "program", name: programs[0].name } : targets[0] ? { kind: "target", name: targets[0] } : { kind: "target", name: "" }
+  );
+  const [findings, setFindings] = useState<Finding[]>([]);
+  const [loading, setLoading] = useState(false);
+  // For a whole-program view, aggregate over the SAME targets the nav groups
+  // under it (registered + apex-attached loose subs) — the backend's program
+  // membership can miss loose subdomains the UI shows under the program.
+  const progTargets = (name: string) => progGroups.find((g) => g.p.name === name)?.mine || [];
+  useEffect(() => {
+    if (!sel.name) { setFindings([]); return; }
+    setLoading(true);
+    const list = sel.kind === "program" ? progTargets(sel.name) : [sel.name];
+    Promise.all(list.map((t) =>
+      fetch(`${API}/api/findings?target=${encodeURIComponent(t)}`).then((r) => r.json())
+        .then((d) => (d.findings || []).map((f: Finding) => ({ ...f, target: t }))).catch(() => [])
+    )).then((lists) => setFindings(lists.flat())).catch(() => setFindings([])).finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel.kind, sel.name]);
+
+  const sorted = [...findings].sort((a, b) => (SEV_ORDER[b.severity] || 0) - (SEV_ORDER[a.severity] || 0));
+  const selLabel = sel.kind === "program" ? (programs.find((p) => p.name === sel.name)?.display_name || sel.name) : sel.name;
+
+  return (
+    <div className="page-view findings-view">
+      <div className="fullpage-head">
+        <span>Findings <span className="cors-sub">verified issues per target &amp; program</span></span>
+        <button className="fullpage-close" title="Close (Esc)" onClick={onClose}>✕</button>
+      </div>
+      <div className="fullpage-main">
+        <nav className="fullpage-nav fv-nav">
+          {progGroups.map(({ p, mine }) => (
+            <div key={p.name} className="fv-prog">
+              <button className={`fullpage-nav-item fv-prog-name ${sel.kind === "program" && sel.name === p.name ? "active" : ""}`} onClick={() => setSel({ kind: "program", name: p.name })}>
+                {p.display_name} <span className="fv-count">whole program</span>
+              </button>
+              {mine.map((t) => (
+                <button key={t} className={`fullpage-nav-item fv-target ${sel.kind === "target" && sel.name === t ? "active" : ""}`} onClick={() => setSel({ kind: "target", name: t })}>{t}</button>
+              ))}
+            </div>
+          ))}
+          {loose.length > 0 && <div className="fv-nav-sub">Targets</div>}
+          {loose.map((t) => (
+            <button key={t} className={`fullpage-nav-item fv-target ${sel.kind === "target" && sel.name === t ? "active" : ""}`} onClick={() => setSel({ kind: "target", name: t })}>{t}</button>
+          ))}
+          {programs.length === 0 && targets.length === 0 && <div className="fv-nav-sub">No targets yet</div>}
+        </nav>
+        <div className="fullpage-content">
+          <div className="fullpage-scroll fv-scroll">
+            <div className="fv-head">
+              <h2>{selLabel || "No target selected"}</h2>
+              {sel.kind === "target" && sel.name && (
+                <button className="fv-open-chat" onClick={() => onOpenChat(sel.name)}>Open chat →</button>
+              )}
+            </div>
+            {loading && <div className="empty">loading…</div>}
+            {!loading && sorted.length === 0 && <div className="fv-empty">No verified findings for {selLabel || "this selection"} yet.</div>}
+            {!loading && sorted.map((f) => (
+              <div key={`${f.target || sel.name}:${f.id}`} className="fv-card">
+                <div className="fv-card-head">
+                  <span className={`sev sev-${f.severity}`}>{f.severity}</span>
+                  <span className="fv-card-title">{f.title || f.kind || "finding"}</span>
+                  {sel.kind === "program" && f.target && <span className="fv-card-target">{f.target}</span>}
+                </div>
+                {f.endpoint && <div className="fv-card-ep">{f.endpoint}</div>}
+                {f.affected_hosts && f.affected_hosts.length > 0 && <div className="fv-card-hosts">{f.affected_hosts.join(", ")}</div>}
+                {f.note && <div className="fv-card-note">{f.note}</div>}
+                {f.report && (
+                  <button className="fv-card-report" onClick={() => onViewReport(f, f.target || sel.name)}>View report</button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
