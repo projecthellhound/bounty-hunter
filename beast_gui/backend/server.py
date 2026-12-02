@@ -235,6 +235,54 @@ async def cors_test(payload: dict):
         return {"status": "error", "error": f"{type(e).__name__}: {e}"}
 
 
+@app.post("/api/http-send")
+async def http_send(payload: dict):
+    """Server-side request sender for the Tester → HTTP Repeater. Sends exactly
+    what the user composed (arbitrary method/headers/body a browser can't set,
+    e.g. Host) and returns the raw response — redirects NOT followed, so you see
+    the real status like Burp's Repeater. User-driven manual tool; egress must be
+    constrained before any multi-user deployment (see the SaaS plan)."""
+    import time
+    url = str(payload.get("url", "")).strip()
+    method = (str(payload.get("method", "GET")).strip() or "GET").upper()
+    raw_headers = payload.get("headers") or {}
+    body = payload.get("body")
+    insecure = bool(payload.get("insecure", True))
+    if not url.startswith(("http://", "https://")):
+        return {"status": "error", "error": "Enter a full http(s):// URL."}
+    hdrs = {}
+    if isinstance(raw_headers, dict):
+        hdrs = {str(k).strip(): str(v) for k, v in raw_headers.items() if str(k).strip()}
+
+    import requests
+    loop = asyncio.get_event_loop()
+
+    def _send():
+        t0 = time.time()
+        r = requests.request(
+            method, url, headers=hdrs or None,
+            data=(body.encode("utf-8", "replace") if isinstance(body, str) and body else None),
+            timeout=25, verify=not insecure, allow_redirects=False,
+        )
+        ms = int((time.time() - t0) * 1000)
+        text = r.text
+        truncated = len(text) > 200000
+        return {
+            "status": "success",
+            "request": {"method": method, "url": url, "headers": hdrs, "body": body or ""},
+            "response": {
+                "code": r.status_code, "reason": r.reason or "",
+                "headers": dict(r.headers), "body": text[:200000], "truncated": truncated,
+                "size": len(r.content), "ms": ms,
+            },
+        }
+
+    try:
+        return await loop.run_in_executor(None, _send)
+    except Exception as e:
+        return {"status": "error", "error": f"{type(e).__name__}: {e}"}
+
+
 @app.get("/api/commands")
 def get_commands():
     """Registered slash commands (name/description/usage/category) for the

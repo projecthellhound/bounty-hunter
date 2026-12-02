@@ -2070,6 +2070,7 @@ interface CorsResult {
 // more to come). Mirrors Settings: a left tool rail + a roomy content pane,
 // living inside the center column with the sidebar still visible.
 const TESTER_TOOLS = [
+  { id: "repeater", label: "HTTP Repeater", sub: "send a raw request" },
   { id: "cors", label: "CORS", sub: "cross-origin read access" },
 ] as const;
 type TesterTool = (typeof TESTER_TOOLS)[number]["id"];
@@ -2099,6 +2100,7 @@ function TesterView({ initialUrl, onClose }: { initialUrl: string; onClose: () =
         </nav>
         <div className="fullpage-content">
           <div className="fullpage-scroll tester-scroll">
+            {tool === "repeater" && <RepeaterTool initialUrl={initialUrl} />}
             {tool === "cors" && <CorsTool initialUrl={initialUrl} />}
           </div>
         </div>
@@ -2208,6 +2210,98 @@ function CorsTool({ initialUrl }: { initialUrl: string }) {
         )}
 
         {live && <div className={`cors-live ${live.ok ? "hit" : "miss"}`}>{live.note}</div>}
+    </div>
+  );
+}
+
+interface RepeaterResp {
+  code: number; reason: string; headers: Record<string, string>;
+  body: string; truncated: boolean; size: number; ms: number;
+}
+function RepeaterTool({ initialUrl }: { initialUrl: string }) {
+  const [method, setMethod] = useState("GET");
+  const [url, setUrl] = useState(initialUrl);
+  const [headersText, setHeadersText] = useState("");
+  const [bodyText, setBodyText] = useState("");
+  const [insecure, setInsecure] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [resp, setResp] = useState<RepeaterResp | null>(null);
+  const [err, setErr] = useState("");
+
+  const parseHeaders = (text: string): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (const line of text.split("\n")) {
+      const i = line.indexOf(":");
+      if (i <= 0) continue;
+      const k = line.slice(0, i).trim();
+      const v = line.slice(i + 1).trim();
+      if (k) out[k] = v;
+    }
+    return out;
+  };
+
+  const send = async () => {
+    setBusy(true); setErr(""); setResp(null);
+    try {
+      const r = await fetch(`${API}/api/http-send`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ method, url: url.trim(), headers: parseHeaders(headersText), body: bodyText, insecure }),
+      });
+      const d = await r.json();
+      if (d.status === "success") setResp(d.response); else setErr(d.error || "request failed");
+    } catch (e: any) { setErr(String(e?.message || e)); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="cors-tool">
+      <div className="cors-intro">
+        <h2>HTTP Repeater</h2>
+        <p>Send a raw request and read the real response — arbitrary method, headers (even <code>Host</code>), and body, with redirects <b>not</b> followed so you see the true status. Server-side, like Burp’s Repeater.</p>
+      </div>
+      <div className="cors-bar">
+        <select className="cors-method" value={method} onChange={(e) => setMethod(e.target.value)}>
+          {["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].map((m) => <option key={m}>{m}</option>)}
+        </select>
+        <input className="cors-url" placeholder="https://target.tld/api/endpoint" value={url} autoFocus
+          onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send(); }} />
+        <button className="cors-send" disabled={busy || !url.trim()} onClick={send}>{busy ? "Sending…" : "Send"}</button>
+      </div>
+      <div className="cors-opts">
+        <label className="cors-opt chk"><input type="checkbox" checked={insecure} onChange={(e) => setInsecure(e.target.checked)} /> ignore TLS cert errors</label>
+        <span className="rep-hint">Ctrl/⌘+Enter sends</span>
+      </div>
+      {err && <div className="cors-err">{err}</div>}
+      <div className="rep-cols">
+        <div className="rep-col">
+          <div className="cors-pane-head">Request</div>
+          <div className="rep-field">
+            <label>Headers <span className="rep-sub">one per line — <code>Name: value</code></span></label>
+            <textarea className="rep-area" rows={7} placeholder={"User-Agent: Beast\nAuthorization: Bearer …\nX-Custom: 1"} value={headersText} onChange={(e) => setHeadersText(e.target.value)} />
+          </div>
+          <div className="rep-field">
+            <label>Body <span className="rep-sub">POST / PUT / PATCH</span></label>
+            <textarea className="rep-area" rows={6} placeholder={'{"example":"payload"}'} value={bodyText} onChange={(e) => setBodyText(e.target.value)} />
+          </div>
+        </div>
+        <div className="rep-col">
+          <div className="cors-pane-head">
+            Response
+            {resp && <span className={`cors-status s${Math.floor(resp.code / 100)}`}>{resp.code} {resp.reason}</span>}
+            {resp && <span className="rep-meta">{resp.ms} ms · {resp.size.toLocaleString()} B</span>}
+          </div>
+          {resp ? (
+            <>
+              <div className="rep-resp-headers">
+                {Object.entries(resp.headers).map(([k, v]) => (
+                  <div className="cors-hline" key={k}><span className="cors-hname">{k}</span><span className="cors-hval">{v}</span></div>
+                ))}
+              </div>
+              <pre className="rep-resp-body">{resp.body || "(empty body)"}{resp.truncated ? "\n\n… response truncated at 200 KB" : ""}</pre>
+            </>
+          ) : <div className="cors-empty">Send a request to see the response headers and body.</div>}
+        </div>
+      </div>
     </div>
   );
 }
