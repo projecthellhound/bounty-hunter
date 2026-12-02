@@ -359,6 +359,61 @@ def get_brain():
     return {"hubs": hubs, "items": items}
 
 
+# Tools that are bookkeeping / memory / agent-control, not "run a scan on a
+# target" actions — kept out of the Tools panel (they'd make no sense as cards).
+_TOOLS_EXCLUDE = {
+    "background_task", "check_tasks", "delegate", "parallel", "delete_file", "save_file",
+    "export_report", "generate_hypotheses", "update_hypothesis", "update_plan", "working_memory",
+    "record_finding", "dismiss_finding", "reverify_findings", "verify_finding", "remember_lesson",
+    "recall_data", "recall_patterns", "self_audit", "load_skill", "load_playbook", "read_artifact",
+    "set_target", "manage_program", "manage_scope", "get_engagement_rules", "generate_cors_poc",
+    "find_payloads", "get_disclosed_report", "search_disclosed_reports", "hackerone_policy",
+    "hackerone_search", "hackerone_stats", "listener", "browser_control", "run_terminal_command",
+    "stealth", "profile", "save_auth_flow", "replay_auth_flow", "capture_identity", "swap_session",
+    "race_test", "response_diff", "replay_request", "delegate", "update_plan",
+}
+_TOOLS_CATEGORY = {
+    "subfinder": "Subdomains", "crtsh_subdomains": "Subdomains", "permute_subdomains": "Subdomains",
+    "dns_bruteforce": "Subdomains", "subdomain_sweep": "Subdomains", "resolve_candidates": "Subdomains",
+    "asn_expand": "Subdomains", "cloudscout": "Subdomains", "dig": "Subdomains", "virustotal_lookup": "Subdomains",
+    "otx_urls": "URLs & Crawl", "katana": "URLs & Crawl", "spider": "URLs & Crawl", "wayback_urls": "URLs & Crawl",
+    "waymore": "URLs & Crawl", "gau_nuclei_sweep": "URLs & Crawl", "urlscan_recon": "URLs & Crawl", "google_dork": "URLs & Crawl",
+    "port_scan": "Ports & Network", "port_service_scan": "Ports & Network", "nmap_service_scan": "Ports & Network",
+    "alt_port_scan": "Ports & Network", "service_probe": "Ports & Network", "tls_cert_scan": "Ports & Network", "favicon_hash": "Ports & Network",
+    "httpx": "HTTP Probe", "probe_urls": "HTTP Probe", "well_known_probe": "HTTP Probe", "host_header_probe": "HTTP Probe",
+    "cookie_inspector": "HTTP Probe", "map_surface": "HTTP Probe", "surface_auditor": "HTTP Probe",
+    "transport_auditor": "HTTP Probe", "cors_checker": "HTTP Probe", "waf_evasion_probe": "HTTP Probe", "wafbuster": "HTTP Probe",
+    "content_discovery": "Content & Fuzzing", "fuzz_hunter": "Content & Fuzzing", "vhost_fuzz": "Content & Fuzzing",
+    "param_discover": "Content & Fuzzing", "gf_patterns": "Content & Fuzzing",
+    "nuclei_scan": "Vuln Scanners", "dalfox_scan": "Vuln Scanners", "sqlmap_scan": "Vuln Scanners",
+    "wpscan_scan": "Vuln Scanners", "cve_map": "Vuln Scanners", "403_bypass": "Vuln Scanners", "idor_probe": "Vuln Scanners",
+    "mass_assign_probe": "Vuln Scanners", "graphql_probe": "Vuln Scanners", "schema_fuzzer": "Vuln Scanners",
+    "jwt_forge": "Vuln Scanners", "punycode_homoglyphs": "Vuln Scanners",
+    "js_miner": "JS & Secrets", "jsluice": "JS & Secrets", "js_static_analysis": "JS & Secrets", "trufflehog_scan": "JS & Secrets",
+    "takeover_scanner": "Takeover", "subzy": "Takeover",
+    "gowitness": "Recon", "recon": "Recon", "hydra": "Auth", "curl": "HTTP Probe", "cve_map ": "Vuln Scanners",
+}
+
+
+@app.get("/api/tools")
+def get_tools():
+    """Runnable scan/recon tools for the Tools panel — each with its parameter
+    schema so the GUI can render a card with the tool's own flags/options, and
+    run it directly (no AI loop). Bookkeeping/memory tools are filtered out."""
+    from hellhound.core.agent import TOOL_REGISTRY
+    out = []
+    for name, spec in sorted(TOOL_REGISTRY.items()):
+        if name in _TOOLS_EXCLUDE:
+            continue
+        out.append({
+            "name": name,
+            "description": str(spec.description or "")[:320],
+            "category": _TOOLS_CATEGORY.get(name, "Other"),
+            "parameters": spec.parameters or {},
+        })
+    return {"tools": out}
+
+
 @app.get("/api/headers")
 def get_headers():
     """Global custom HTTP headers — the same ~/.beast/config.json["global_headers"]
@@ -1364,6 +1419,40 @@ async def ws_endpoint(ws: WebSocket):
             import traceback
             traceback.print_exception(type(exc), exc, exc.__traceback__)
 
+    # ── Tools panel: run a single tool executor directly (no AI loop) and
+    #    stream its emit output straight to the GUI, Burp-plugin style. ──
+    async def _run_tool_stream(tool: str, args: dict, tname: str, run_id: str):
+        import queue as _q
+        from hellhound.core.agent import TOOL_REGISTRY
+        from hellhound.core.tasks import create_or_load_target
+        spec = TOOL_REGISTRY.get(tool)
+        if spec is None:
+            await ws.send_json({"type": "tool_run_done", "run_id": run_id, "result": {"error": "unknown tool"}})
+            return
+        emit = GuiEmit()
+        await ws.send_json({"type": "tool_run_start", "run_id": run_id, "tool": tool})
+        try:
+            tgt = await asyncio.get_event_loop().run_in_executor(None, create_or_load_target, (tname or "default"))
+            fut = asyncio.get_event_loop().run_in_executor(None, lambda: spec.executor(args or {}, tgt, emit))
+            while True:
+                drained = False
+                try:
+                    while True:
+                        ev = emit.events.get_nowait()
+                        await ws.send_json({"type": "tool_run_log", "run_id": run_id, "event": ev})
+                        drained = True
+                except _q.Empty:
+                    pass
+                if fut.done() and emit.events.empty():
+                    break
+                if not drained:
+                    await asyncio.sleep(0.15)
+            result = await fut
+        except Exception as e:  # noqa
+            result = {"error": f"{type(e).__name__}: {e}"}
+        await ws.send_json({"type": "tool_run_done", "run_id": run_id,
+                            "result": result if isinstance(result, (dict, list, str, int, float, bool, type(None))) else str(result)})
+
     await _send_scope()  # initial engagement rules for the active chat
     try:
         while True:
@@ -1374,6 +1463,13 @@ async def ws_endpoint(ws: WebSocket):
                     continue  # a turn is already running (send is disabled while busy) — ignore
                 turn_task = asyncio.create_task(run_turn(str(msg.get("text", ""))))
                 turn_task.add_done_callback(_on_turn_done)
+            elif mtype == "run_tool":
+                # Tools panel — fire the executor directly, stream output. Runs
+                # independently of the chat turn (its own target + emit).
+                _rt = asyncio.create_task(_run_tool_stream(
+                    str(msg.get("tool", "")), msg.get("args") or {},
+                    str(msg.get("target", "")).strip(), str(msg.get("run_id", ""))))
+                _rt.add_done_callback(lambda t: t.exception() and None)
             elif mtype == "switch_target":
                 # Attach (or detach, name="") a target to the CURRENT chat — the
                 # conversation stays; only its scope changes.

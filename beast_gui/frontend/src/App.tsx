@@ -343,7 +343,7 @@ export default function App() {
   const [rulesSummary, setRulesSummary] = useState("");  // "N in-scope, M prohibited…"
   const [rulesDraft, setRulesDraft] = useState("");      // textarea buffer
   const [scope, setScope] = useState<Scope>({ kind: "target", name: "default" });
-  const [navView, setNavView] = useState<"chat" | "graph" | "settings" | "tester" | "findings">(() => (LS.get("beast.navView") === "graph" ? "graph" : "chat"));
+  const [navView, setNavView] = useState<"chat" | "graph" | "settings" | "tester" | "findings" | "tools">(() => (LS.get("beast.navView") === "graph" ? "graph" : "chat"));
   // Settings can be opened straight to a tab/provider (from the model switcher's
   // "add a key" rows) instead of always landing on Models.
   const [settingsInitialTab, setSettingsInitialTab] = useState<string | null>(null);
@@ -352,6 +352,15 @@ export default function App() {
   // pre-filled, Burp-style. testerInit is handed to TesterView on mount.
   const [testerInit, setTesterInit] = useState<{ tool: string; value: string } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; type: "url" | "jwt"; value: string } | null>(null);
+  // Tools panel — direct tool runs streamed over the chat WS, keyed by run_id.
+  type ToolRun = { tool: string; log: any[]; result: any; done: boolean };
+  const [toolRuns, setToolRuns] = useState<Record<string, ToolRun>>({});
+  const runTool = useCallback((tool: string, args: Record<string, any>, target: string) => {
+    const runId = Math.random().toString(36).slice(2);
+    setToolRuns((m) => ({ ...m, [runId]: { tool, log: [], result: null, done: false } }));
+    wsRef.current?.send(JSON.stringify({ type: "run_tool", tool, args, target, run_id: runId }));
+    return runId;
+  }, []);
   const [input, setInput] = useState("");
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -452,6 +461,15 @@ export default function App() {
         const msg = JSON.parse(ev.data);
         switch (msg.type) {
           case "targets": setTargets(msg.list || []); break;
+          case "tool_run_start":
+            setToolRuns((m) => ({ ...m, [msg.run_id]: { tool: msg.tool, log: [], result: null, done: false } }));
+            break;
+          case "tool_run_log":
+            setToolRuns((m) => { const r = m[msg.run_id]; if (!r) return m; return { ...m, [msg.run_id]: { ...r, log: [...r.log, msg.event] } }; });
+            break;
+          case "tool_run_done":
+            setToolRuns((m) => { const r = m[msg.run_id] || { tool: "", log: [] }; return { ...m, [msg.run_id]: { ...r, result: msg.result, done: true } }; });
+            break;
           case "scope":
             setRulesRaw(msg.raw || "");
             setRulesSummary(msg.summary || "");
@@ -885,7 +903,7 @@ export default function App() {
         if (paletteOpen) { setPaletteOpen(false); return; }
         if (findOpen) { setFindOpen(false); setFindQuery(""); return; }
         if (busy) { stopTurn(); return; }
-        if (navView === "settings" || navView === "tester" || navView === "findings") { setNavView("chat"); return; }
+        if (navView === "settings" || navView === "tester" || navView === "findings" || navView === "tools") { setNavView("chat"); return; }
         if (report) { setReport(null); return; }
         if (attachOpen) { setAttachOpen(false); return; }
         if (searchOpen) { setSearchOpen(false); setChatSearch(""); return; }
@@ -1166,6 +1184,10 @@ export default function App() {
                 <svg className="nav-ic" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" d="M9 3h6M10 3v5.5L5.5 17a2 2 0 0 0 1.8 3h9.4a2 2 0 0 0 1.8-3L14 8.5V3"/><path stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" d="M8 14h8"/></svg>
                 <span>Tester</span>
               </button>
+              <button className={`nav-item ${navView === "tools" ? "active" : ""}`} onClick={() => setNavView("tools")} title="Tools — run a scanner directly on a target">
+                <svg className="nav-ic" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" d="M14.7 6.3a4 4 0 0 0-5.4 5.2L4 16.8 7.2 20l5.3-5.3a4 4 0 0 0 5.2-5.4l-2.6 2.6-2.1-.5-.5-2.1 2.2-2.6z"/></svg>
+                <span>Tools</span>
+              </button>
               <button className={`nav-item ${navView === "settings" ? "active" : ""}`} onClick={() => setNavView("settings")} title="Settings & API keys">
                 <svg className="nav-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="2"/><path fill="none" stroke="currentColor" strokeWidth="1.6" d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>
                 <span>Settings</span>
@@ -1394,6 +1416,8 @@ export default function App() {
             initialUrl={testerInit && testerInit.tool !== "jwt" ? testerInit.value : (hasTarget ? `https://${activeTarget}/` : "")}
             initialToken={testerInit && testerInit.tool === "jwt" ? testerInit.value : ""}
             onClose={() => { setNavView("chat"); setTesterInit(null); }} />
+        ) : navView === "tools" ? (
+          <ToolsView activeTarget={activeTarget} targets={targets} toolRuns={toolRuns} runTool={runTool} onClose={() => setNavView("chat")} />
         ) : navView === "findings" ? (
           <FindingsView programs={programs} targets={targets} activeTarget={activeTarget}
             onOpenChat={(t) => switchTarget(t)}
@@ -2281,6 +2305,147 @@ function CorsTool({ initialUrl }: { initialUrl: string }) {
         )}
 
         {live && <div className={`cors-live ${live.ok ? "hit" : "miss"}`}>{live.note}</div>}
+    </div>
+  );
+}
+
+// ── Tools workspace ───────────────────────────────────────────────────────
+// Every runnable scanner as a card with its own flags (rendered from the
+// tool's parameter schema) — run it directly on a target, no AI loop. Output
+// streams in from the executor over the chat WS.
+interface ToolSpecJson { name: string; description: string; category: string; parameters: any }
+function ToolsView({ activeTarget, targets, toolRuns, runTool, onClose }: {
+  activeTarget: string; targets: string[];
+  toolRuns: Record<string, { tool: string; log: any[]; result: any; done: boolean }>;
+  runTool: (tool: string, args: Record<string, any>, target: string) => string;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [onClose]);
+  const [tools, setTools] = useState<ToolSpecJson[]>([]);
+  const [cat, setCat] = useState<string>("");
+  const [q, setQ] = useState("");
+  const [target, setTarget] = useState(activeTarget || "");
+  useEffect(() => {
+    fetch(`${API}/api/tools`).then((r) => r.json()).then((d) => {
+      const t: ToolSpecJson[] = d.tools || [];
+      setTools(t);
+      setCat((c) => c || (t[0]?.category || ""));
+    }).catch(() => {});
+  }, []);
+  const cats = [...new Set(tools.map((t) => t.category))].sort();
+  const filtered = q.trim()
+    ? tools.filter((t) => (t.name + " " + t.description).toLowerCase().includes(q.toLowerCase()))
+    : tools.filter((t) => t.category === cat);
+
+  return (
+    <div className="page-view tools-view">
+      <div className="fullpage-head">
+        <span>Tools <span className="cors-sub">run a scanner directly — no AI</span></span>
+        <button className="fullpage-close" title="Close (Esc)" onClick={onClose}>✕</button>
+      </div>
+      <div className="fullpage-main">
+        <nav className="fullpage-nav tools-nav">
+          <input className="tools-search" placeholder="Search tools…" value={q} onChange={(e) => setQ(e.target.value)} />
+          {!q.trim() && cats.map((c) => (
+            <button key={c} className={`fullpage-nav-item ${cat === c ? "active" : ""}`} onClick={() => setCat(c)}>
+              {c} <span className="fv-count">{tools.filter((t) => t.category === c).length}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="fullpage-content">
+          <div className="fullpage-scroll tools-scroll">
+            <div className="tools-targetbar">
+              <label>Target</label>
+              <input list="tools-targets" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="example.com or https://example.com/path" />
+              <datalist id="tools-targets">{targets.map((t) => <option key={t} value={t} />)}</datalist>
+            </div>
+            <div className="tools-grid">
+              {filtered.map((t) => <ToolCard key={t.name} spec={t} target={target} runTool={runTool} toolRuns={toolRuns} />)}
+              {filtered.length === 0 && <div className="cors-empty">No tools match.</div>}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ToolCard({ spec, target, runTool, toolRuns }: {
+  spec: ToolSpecJson; target: string;
+  runTool: (tool: string, args: Record<string, any>, target: string) => string;
+  toolRuns: Record<string, { tool: string; log: any[]; result: any; done: boolean }>;
+}) {
+  const props: Record<string, any> = spec.parameters?.properties || {};
+  const required: string[] = spec.parameters?.required || [];
+  const targetKeys = ["target", "domain", "url", "host", "hostname"];
+  const [open, setOpen] = useState(false);
+  const [args, setArgs] = useState<Record<string, any>>(() => {
+    const init: Record<string, any> = {};
+    for (const [k, v] of Object.entries(props)) if ((v as any).default !== undefined) init[k] = (v as any).default;
+    return init;
+  });
+  const [runId, setRunId] = useState<string | null>(null);
+  const run = runId ? toolRuns[runId] : null;
+  const busy = !!run && !run.done;
+
+  const set = (k: string, val: any) => setArgs((a) => ({ ...a, [k]: val }));
+  const fire = () => {
+    const finalArgs = { ...args };
+    // auto-fill the tool's target-ish param from the shared Target field
+    for (const k of Object.keys(props)) if (targetKeys.includes(k) && !finalArgs[k] && target) finalArgs[k] = target;
+    setRunId(runTool(spec.name, finalArgs, target));
+    setOpen(true);
+  };
+
+  const control = (k: string, p: any) => {
+    const enumv = p.enum as any[] | undefined;
+    if (enumv) return <select value={args[k] ?? ""} onChange={(e) => set(k, e.target.value)}><option value="">—</option>{enumv.map((o) => <option key={String(o)} value={String(o)}>{String(o)}</option>)}</select>;
+    if (p.type === "boolean") return <label className="tc-chk"><input type="checkbox" checked={!!args[k]} onChange={(e) => set(k, e.target.checked)} /> on</label>;
+    if (p.type === "integer" || p.type === "number") return <input type="number" value={args[k] ?? ""} onChange={(e) => set(k, e.target.value === "" ? "" : Number(e.target.value))} />;
+    const isTgt = targetKeys.includes(k);
+    return <input value={args[k] ?? ""} placeholder={isTgt ? "(uses Target above)" : ""} onChange={(e) => set(k, e.target.value)} />;
+  };
+
+  return (
+    <div className={`tool-card ${open ? "open" : ""}`}>
+      <div className="tc-head" onClick={() => setOpen((o) => !o)}>
+        <span className="tc-name">{spec.name}</span>
+        <span className="tc-caret">{open ? "▾" : "▸"}</span>
+      </div>
+      <div className="tc-desc">{spec.description}</div>
+      {open && (
+        <>
+          <div className="tc-form">
+            {Object.entries(props).filter(([k]) => !["target"].includes(k) || true).map(([k, p]) => (
+              <div className="tc-field" key={k}>
+                <label>{k}{required.includes(k) && <span className="tc-req">*</span>}</label>
+                {control(k, p)}
+                {(p as any).description && <span className="tc-hint">{String((p as any).description).slice(0, 90)}</span>}
+              </div>
+            ))}
+            {Object.keys(props).length === 0 && <div className="tc-noargs">No options — runs on the Target above.</div>}
+          </div>
+          <div className="tc-actions">
+            <button className="tc-run" disabled={busy} onClick={fire}>{busy ? "Running…" : "Run"}</button>
+          </div>
+          {run && (
+            <div className="tc-output">
+              {run.log.map((ev, i) => {
+                if (ev.type === "log") return <div key={i} className={`tc-line k-${ev.kind}`}>{ev.text}</div>;
+                if (ev.type === "status_label") return <div key={i} className="tc-line k-status">{ev.text}</div>;
+                if (ev.type === "tool_start") return <div key={i} className="tc-line k-status">▸ {ev.tool}</div>;
+                return null;
+              })}
+              {run.done && <pre className="tc-result">{typeof run.result === "string" ? run.result : JSON.stringify(run.result, null, 2)}</pre>}
+              {busy && <div className="tc-line k-status">running…</div>}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
