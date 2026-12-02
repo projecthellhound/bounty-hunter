@@ -348,6 +348,10 @@ export default function App() {
   // "add a key" rows) instead of always landing on Models.
   const [settingsInitialTab, setSettingsInitialTab] = useState<string | null>(null);
   const [settingsInitialProvider, setSettingsInitialProvider] = useState<string | null>(null);
+  // "Send to Tester" — right-click a URL/token in chat to open a Tester tool
+  // pre-filled, Burp-style. testerInit is handed to TesterView on mount.
+  const [testerInit, setTesterInit] = useState<{ tool: string; value: string } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; type: "url" | "jwt"; value: string } | null>(null);
   const [input, setInput] = useState("");
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -696,6 +700,32 @@ export default function App() {
     setScope({ kind: "target", name });
     setUserScrolled(false);
   }, []);
+
+  // ── "Send to Tester" right-click ──────────────────────────────────────────
+  const openInTester = useCallback((tool: string, value: string) => {
+    setTesterInit({ tool, value });
+    setCtxMenu(null);
+    setNavView("tester");
+  }, []);
+  // Decide what (if anything) under the cursor is testable: a link/URL or a JWT.
+  const detectTestable = (el: HTMLElement | null): { type: "url" | "jwt"; value: string } | null => {
+    const isJwt = (s: string) => /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/.test(s.trim());
+    const isUrl = (s: string) => /^https?:\/\/\S+$/.test(s.trim());
+    const sel = (window.getSelection?.()?.toString() || "").trim();
+    if (sel) { if (isJwt(sel)) return { type: "jwt", value: sel }; if (isUrl(sel)) return { type: "url", value: sel }; }
+    let node: HTMLElement | null = el;
+    for (let i = 0; node && i < 4; i++, node = node.parentElement) {
+      if (node.tagName === "A") { const href = (node as HTMLAnchorElement).getAttribute("href") || ""; if (isUrl(href)) return { type: "url", value: href }; }
+      if (node.tagName === "CODE") { const t = (node.textContent || "").trim(); if (isJwt(t)) return { type: "jwt", value: t }; if (isUrl(t)) return { type: "url", value: t }; }
+    }
+    return null;
+  };
+  const onLogContextMenu = (e: React.MouseEvent) => {
+    const hit = detectTestable(e.target as HTMLElement);
+    if (!hit) return;                 // nothing testable → let the native menu show
+    e.preventDefault();
+    setCtxMenu({ x: e.clientX, y: e.clientY, type: hit.type, value: hit.value });
+  };
 
   // Permanently remove a target (its data + program membership). If it's the
   // one the current chat is on, detach the chat first. Re-requesting the target
@@ -1359,7 +1389,11 @@ export default function App() {
           <SettingsModal initialTab={settingsInitialTab} initialKeyProvider={settingsInitialProvider}
             onClose={() => { setNavView("chat"); setSettingsInitialTab(null); setSettingsInitialProvider(null); }} />
         ) : navView === "tester" ? (
-          <TesterView initialUrl={hasTarget ? `https://${activeTarget}/` : ""} onClose={() => setNavView("chat")} />
+          <TesterView
+            initialTool={testerInit?.tool}
+            initialUrl={testerInit && testerInit.tool !== "jwt" ? testerInit.value : (hasTarget ? `https://${activeTarget}/` : "")}
+            initialToken={testerInit && testerInit.tool === "jwt" ? testerInit.value : ""}
+            onClose={() => { setNavView("chat"); setTesterInit(null); }} />
         ) : navView === "findings" ? (
           <FindingsView programs={programs} targets={targets} activeTarget={activeTarget}
             onOpenChat={(t) => switchTarget(t)}
@@ -1482,7 +1516,7 @@ export default function App() {
             <button className="find-nav" title="Close (Esc)" onClick={() => { setFindOpen(false); setFindQuery(""); }}>✕</button>
           </div>
         )}
-        <div className="log" ref={logRef} onScroll={handleLogScroll}>
+        <div className="log" ref={logRef} onScroll={handleLogScroll} onContextMenu={onLogContextMenu}>
           {entries.length === 0 && (
             <div className="chat-empty-state">
               <img className="empty-logo" src={logo} alt="Beast" />
@@ -1772,6 +1806,25 @@ export default function App() {
       </aside>
 
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+      {ctxMenu && (
+        <>
+          <div className="ctx-backdrop" onClick={() => setCtxMenu(null)} onContextMenu={(e) => { e.preventDefault(); setCtxMenu(null); }} />
+          <div className="ctx-menu" style={{ left: Math.min(ctxMenu.x, window.innerWidth - 230), top: Math.min(ctxMenu.y, window.innerHeight - 160) }}>
+            <div className="ctx-head">{ctxMenu.type === "jwt" ? "JWT token" : "URL"}</div>
+            <div className="ctx-val">{ctxMenu.value.length > 48 ? ctxMenu.value.slice(0, 48) + "…" : ctxMenu.value}</div>
+            {ctxMenu.type === "url" ? (
+              <>
+                <button className="ctx-item" onClick={() => openInTester("repeater", ctxMenu.value)}>Send to HTTP Repeater</button>
+                <button className="ctx-item" onClick={() => openInTester("headers", ctxMenu.value)}>Send to Security Headers</button>
+                <button className="ctx-item" onClick={() => openInTester("cors", ctxMenu.value)}>Send to CORS tester</button>
+              </>
+            ) : (
+              <button className="ctx-item" onClick={() => openInTester("jwt", ctxMenu.value)}>Send to JWT Inspector</button>
+            )}
+            <button className="ctx-item ctx-copy" onClick={() => { navigator.clipboard?.writeText(ctxMenu.value).catch(() => {}); setCtxMenu(null); }}>Copy</button>
+          </div>
+        </>
+      )}
       {report && (
         <ReportModal
           title={report.title}
@@ -2091,13 +2144,13 @@ const TESTER_TOOLS = [
 ] as const;
 type TesterTool = (typeof TESTER_TOOLS)[number]["id"];
 
-function TesterView({ initialUrl, onClose }: { initialUrl: string; onClose: () => void }) {
+function TesterView({ initialUrl, initialToken, initialTool, onClose }: { initialUrl: string; initialToken?: string; initialTool?: string; onClose: () => void }) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
-  const [tool, setTool] = useState<TesterTool>("cors");
+  const [tool, setTool] = useState<TesterTool>((TESTER_TOOLS.some((t) => t.id === initialTool) ? initialTool : "repeater") as TesterTool);
   return (
     <div className="page-view tester-view">
       <div className="fullpage-head">
@@ -2118,7 +2171,7 @@ function TesterView({ initialUrl, onClose }: { initialUrl: string; onClose: () =
           <div className="fullpage-scroll tester-scroll">
             {tool === "repeater" && <RepeaterTool initialUrl={initialUrl} />}
             {tool === "headers" && <SecHeadersTool initialUrl={initialUrl} />}
-            {tool === "jwt" && <JwtTool />}
+            {tool === "jwt" && <JwtTool initialToken={initialToken} />}
             {tool === "cors" && <CorsTool initialUrl={initialUrl} />}
           </div>
         </div>
@@ -2543,8 +2596,8 @@ function b64urlDecode(s: string): string {
   t += "=".repeat((4 - (t.length % 4)) % 4);
   return decodeURIComponent(atob(t).split("").map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2)).join(""));
 }
-function JwtTool() {
-  const [token, setToken] = useState("");
+function JwtTool({ initialToken }: { initialToken?: string }) {
+  const [token, setToken] = useState(initialToken || "");
   const parsed = useMemo(() => {
     const t = token.trim();
     if (!t) return null;
