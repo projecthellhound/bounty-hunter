@@ -357,10 +357,15 @@ export default function App() {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [availModels, setAvailModels] = useState<ModelInfo[]>([]);
   const [activeModel, setActiveModel] = useState<{ provider: string; model: string }>({ provider: "", model: "" });
+  const [synthModel, setSynthModel] = useState<{ provider: string; model: string }>({ provider: "", model: "" });
+  // which role a click retargets. "both" keeps it one model (what most want);
+  // split lets power users run a strong orchestrator + a cheaper synthesizer.
+  const [modelRole, setModelRole] = useState<"both" | "orchestrator" | "synthesizer">("both");
   const [configuredProviders, setConfiguredProviders] = useState<string[]>([]);
   const refreshModelBar = useCallback(() => {
     fetch(`${API}/api/config`).then((r) => r.json()).then((d) => {
       setActiveModel({ provider: d.orchestrator_provider || "", model: d.orchestrator_model || "" });
+      setSynthModel({ provider: d.synthesizer_provider || "", model: d.synthesizer_model || "" });
       setConfiguredProviders(d.configured_providers || []);
     }).catch(() => {});
     fetch(`${API}/api/models`).then((r) => r.json()).then((d) => setAvailModels(d.models || [])).catch(() => {});
@@ -369,16 +374,17 @@ export default function App() {
   // re-read after leaving Settings (the model may have changed there)
   useEffect(() => { if (navView === "chat") refreshModelBar(); }, [navView, refreshModelBar]);
   const switchModel = useCallback(async (provider: string, model: string) => {
-    setActiveModel({ provider, model });
+    const body: Record<string, string> = {};
+    if (modelRole !== "synthesizer") { body.orchestrator_provider = provider; body.orchestrator_model = model; setActiveModel({ provider, model }); }
+    if (modelRole !== "orchestrator") { body.synthesizer_provider = provider; body.synthesizer_model = model; setSynthModel({ provider, model }); }
     setModelMenuOpen(false);
+    const short = model.includes("/") ? model.split("/").pop() : model;
+    const who = modelRole === "both" ? "Model" : modelRole === "orchestrator" ? "Orchestrator" : "Synthesizer";
     try {
-      await fetch(`${API}/api/config`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orchestrator_provider: provider, orchestrator_model: model, synthesizer_provider: provider, synthesizer_model: model }),
-      });
-      toast(`Model → ${model.includes("/") ? model.split("/").pop() : model}`, "success");
+      await fetch(`${API}/api/config`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      toast(`${who} → ${short}`, "success");
     } catch { toast("Couldn't switch model", "error"); }
-  }, [toast]);
+  }, [modelRole, toast]);
   const openKeyForProvider = useCallback((provider: string) => {
     setModelMenuOpen(false);
     setSettingsInitialTab("llm-keys");
@@ -1641,23 +1647,42 @@ export default function App() {
                   <div className="model-backdrop" onClick={() => setModelMenuOpen(false)} />
                   <div className="model-menu">
                     <div className="model-menu-head">Switch model</div>
-                    {activeModel.model && !availModels.some((m) => m.provider === activeModel.provider && m.name === activeModel.model) && (
-                      <button className="model-item current" onClick={() => setModelMenuOpen(false)}>
-                        <span className="model-item-name">{activeModel.model.includes("/") ? activeModel.model.split("/").pop() : activeModel.model}</span>
-                        <span className="model-item-prov">{activeModel.provider}</span>
-                        <span className="model-check">✓</span>
-                      </button>
-                    )}
-                    {availModels.map((m) => {
-                      const cur = m.provider === activeModel.provider && m.name === activeModel.model;
-                      return (
-                        <button key={m.provider + m.name} className={`model-item ${cur ? "current" : ""}`} onClick={() => switchModel(m.provider, m.name)}>
-                          <span className="model-item-name">{m.name.includes("/") ? m.name.split("/").pop() : m.name}</span>
-                          <span className="model-item-prov">{m.provider}</span>
-                          {cur && <span className="model-check">✓</span>}
+                    {/* role toggle — "Both" keeps one model; split for a strong
+                        orchestrator + a cheaper synthesizer */}
+                    <div className="model-role">
+                      {(["both", "orchestrator", "synthesizer"] as const).map((r) => (
+                        <button key={r} className={`model-role-btn ${modelRole === r ? "active" : ""}`} onClick={() => setModelRole(r)}>
+                          {r === "both" ? "Both" : r === "orchestrator" ? "Orchestrator" : "Synthesizer"}
                         </button>
-                      );
-                    })}
+                      ))}
+                    </div>
+                    <div className="model-roles-now">
+                      <span><b>Orchestrator</b> {activeModel.model ? (activeModel.model.includes("/") ? activeModel.model.split("/").pop() : activeModel.model) : "—"}</span>
+                      <span><b>Synthesizer</b> {synthModel.model ? (synthModel.model.includes("/") ? synthModel.model.split("/").pop() : synthModel.model) : "—"}</span>
+                    </div>
+                    {(() => {
+                      const target = modelRole === "synthesizer" ? synthModel : activeModel;
+                      const inList = availModels.some((m) => m.provider === target.provider && m.name === target.model);
+                      return (<>
+                      {target.model && !inList && (
+                        <button className="model-item current" onClick={() => setModelMenuOpen(false)}>
+                          <span className="model-item-name">{target.model.includes("/") ? target.model.split("/").pop() : target.model}</span>
+                          <span className="model-item-prov">{target.provider}</span>
+                          <span className="model-check">✓</span>
+                        </button>
+                      )}
+                      {availModels.map((m) => {
+                        const cur = m.provider === target.provider && m.name === target.model;
+                        return (
+                          <button key={m.provider + m.name} className={`model-item ${cur ? "current" : ""}`} onClick={() => switchModel(m.provider, m.name)}>
+                            <span className="model-item-name">{m.name.includes("/") ? m.name.split("/").pop() : m.name}</span>
+                            <span className="model-item-prov">{m.provider}</span>
+                            {cur && <span className="model-check">✓</span>}
+                          </button>
+                        );
+                      })}
+                      </>);
+                    })()}
                     {PROVIDERS.filter((p) => p !== "ollama" && !configuredProviders.includes(p)).length > 0 && (
                       <div className="model-menu-sub">Add a key to unlock</div>
                     )}

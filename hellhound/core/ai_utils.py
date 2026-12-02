@@ -1012,13 +1012,15 @@ def list_available_models() -> List[Dict[str, Any]]:
     # never stuck waiting on this list to be updated to use a new model.
     nv_key = api_keys.get("nvidia") or os.environ.get("NVIDIA_API_KEY") or (cfg.get("api_key") if str(cfg.get("api_key", "")).startswith("nvapi-") else None)
     if nv_key:
+        # One NIM key unlocks every model, so only SURFACE the strong ones —
+        # a researcher shouldn't have to know which IDs are capable. Biggest/
+        # best first; the weak small models (e.g. llama-3.1-8b) are left off
+        # the menu on purpose (still usable via /model with an explicit ID).
         nim_models = [
-            NVIDIA_DEFAULT_MODEL,
-            "meta/llama-3.3-70b-instruct",
-            "meta/llama-3.1-70b-instruct",
-            "meta/llama-3.1-8b-instruct",
-            "mistralai/mistral-large-2-instruct",
-            "deepseek-ai/deepseek-r1"
+            NVIDIA_DEFAULT_MODEL,                   # nemotron-3-ultra-550b — strongest, default
+            "deepseek-ai/deepseek-r1",             # top open reasoning model
+            "meta/llama-3.3-70b-instruct",         # strong general-purpose
+            "mistralai/mistral-large-2-instruct",  # strong general-purpose
         ]
         for nm in nim_models:
             is_curr = (curr_prov in ("nvidia", "nim") and curr_mod == nm)
