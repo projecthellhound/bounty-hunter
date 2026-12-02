@@ -344,10 +344,47 @@ export default function App() {
   const [rulesDraft, setRulesDraft] = useState("");      // textarea buffer
   const [scope, setScope] = useState<Scope>({ kind: "target", name: "default" });
   const [navView, setNavView] = useState<"chat" | "graph" | "settings" | "tester">(() => (LS.get("beast.navView") === "graph" ? "graph" : "chat"));
+  // Settings can be opened straight to a tab/provider (from the model switcher's
+  // "add a key" rows) instead of always landing on Models.
+  const [settingsInitialTab, setSettingsInitialTab] = useState<string | null>(null);
+  const [settingsInitialProvider, setSettingsInitialProvider] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [statusLabel, setStatusLabel] = useState("");
+  // ── active-model switcher (composer footer, Claude-desktop style) ──────────
+  type ModelInfo = { name: string; provider: string; type?: string };
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [availModels, setAvailModels] = useState<ModelInfo[]>([]);
+  const [activeModel, setActiveModel] = useState<{ provider: string; model: string }>({ provider: "", model: "" });
+  const [configuredProviders, setConfiguredProviders] = useState<string[]>([]);
+  const refreshModelBar = useCallback(() => {
+    fetch(`${API}/api/config`).then((r) => r.json()).then((d) => {
+      setActiveModel({ provider: d.orchestrator_provider || "", model: d.orchestrator_model || "" });
+      setConfiguredProviders(d.configured_providers || []);
+    }).catch(() => {});
+    fetch(`${API}/api/models`).then((r) => r.json()).then((d) => setAvailModels(d.models || [])).catch(() => {});
+  }, []);
+  useEffect(() => { refreshModelBar(); }, [refreshModelBar]);
+  // re-read after leaving Settings (the model may have changed there)
+  useEffect(() => { if (navView === "chat") refreshModelBar(); }, [navView, refreshModelBar]);
+  const switchModel = useCallback(async (provider: string, model: string) => {
+    setActiveModel({ provider, model });
+    setModelMenuOpen(false);
+    try {
+      await fetch(`${API}/api/config`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orchestrator_provider: provider, orchestrator_model: model, synthesizer_provider: provider, synthesizer_model: model }),
+      });
+      toast(`Model → ${model.includes("/") ? model.split("/").pop() : model}`, "success");
+    } catch { toast("Couldn't switch model", "error"); }
+  }, [toast]);
+  const openKeyForProvider = useCallback((provider: string) => {
+    setModelMenuOpen(false);
+    setSettingsInitialTab("llm-keys");
+    setSettingsInitialProvider(provider);
+    setNavView("settings");
+  }, []);
   // Remembered layout — panel open/closed state persists across restarts.
   const [leftCollapsed, setLeftCollapsed] = useState(() => LS.get("beast.leftCollapsed") === "1");
   const [rightCollapsed, setRightCollapsed] = useState(() => LS.get("beast.rightCollapsed") !== "0");
@@ -1304,7 +1341,8 @@ export default function App() {
       {/* ── CENTER ─── */}
       <main className="center">
         {navView === "settings" ? (
-          <SettingsModal onClose={() => setNavView("chat")} />
+          <SettingsModal initialTab={settingsInitialTab} initialKeyProvider={settingsInitialProvider}
+            onClose={() => { setNavView("chat"); setSettingsInitialTab(null); setSettingsInitialProvider(null); }} />
         ) : navView === "tester" ? (
           <TesterView initialUrl={hasTarget ? `https://${activeTarget}/` : ""} onClose={() => setNavView("chat")} />
         ) : (
@@ -1589,6 +1627,51 @@ export default function App() {
                 Send
               </button>
             )}
+          </div>
+          {/* active-model switcher — pick the model inline instead of in Settings */}
+          <div className="composer-foot">
+            <div className="model-switch">
+              <button className="model-pill" title="Switch the model Beast uses — no key? you'll be prompted to add one" onClick={() => { setModelMenuOpen((v) => !v); if (!modelMenuOpen) refreshModelBar(); }}>
+                <svg className="model-ic" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="8.2"/></svg>
+                <span className="model-pill-name">{activeModel.model ? (activeModel.model.includes("/") ? activeModel.model.split("/").pop() : activeModel.model) : "No model set"}</span>
+                <span className="model-pill-caret">▾</span>
+              </button>
+              {modelMenuOpen && (
+                <>
+                  <div className="model-backdrop" onClick={() => setModelMenuOpen(false)} />
+                  <div className="model-menu">
+                    <div className="model-menu-head">Switch model</div>
+                    {activeModel.model && !availModels.some((m) => m.provider === activeModel.provider && m.name === activeModel.model) && (
+                      <button className="model-item current" onClick={() => setModelMenuOpen(false)}>
+                        <span className="model-item-name">{activeModel.model.includes("/") ? activeModel.model.split("/").pop() : activeModel.model}</span>
+                        <span className="model-item-prov">{activeModel.provider}</span>
+                        <span className="model-check">✓</span>
+                      </button>
+                    )}
+                    {availModels.map((m) => {
+                      const cur = m.provider === activeModel.provider && m.name === activeModel.model;
+                      return (
+                        <button key={m.provider + m.name} className={`model-item ${cur ? "current" : ""}`} onClick={() => switchModel(m.provider, m.name)}>
+                          <span className="model-item-name">{m.name.includes("/") ? m.name.split("/").pop() : m.name}</span>
+                          <span className="model-item-prov">{m.provider}</span>
+                          {cur && <span className="model-check">✓</span>}
+                        </button>
+                      );
+                    })}
+                    {PROVIDERS.filter((p) => p !== "ollama" && !configuredProviders.includes(p)).length > 0 && (
+                      <div className="model-menu-sub">Add a key to unlock</div>
+                    )}
+                    {PROVIDERS.filter((p) => p !== "ollama" && !configuredProviders.includes(p)).map((p) => (
+                      <button key={p} className="model-item locked" onClick={() => openKeyForProvider(p)} title={`Configure a ${p} API key to use its models`}>
+                        <span className="model-item-name">{p}</span>
+                        <span className="model-item-prov">add key</span>
+                        <svg className="model-lock" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </div>
         </>
@@ -2173,15 +2256,15 @@ interface DoctorData {
   models_count: number;
 }
 
-function SettingsModal({ onClose }: { onClose: () => void }) {
+function SettingsModal({ onClose, initialTab, initialKeyProvider }: { onClose: () => void; initialTab?: string | null; initialKeyProvider?: string | null }) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
   const [cfg, setCfg] = useState<Config | null>(null);
-  const [tab, setTab] = useState<SettingsTab>("models");
-  const [keyProvider, setKeyProvider] = useState<string>("nvidia");
+  const [tab, setTab] = useState<SettingsTab>((initialTab as SettingsTab) || "models");
+  const [keyProvider, setKeyProvider] = useState<string>(initialKeyProvider || "nvidia");
   const [keyValue, setKeyValue] = useState("");
   const [saved, setSaved] = useState("");
 
