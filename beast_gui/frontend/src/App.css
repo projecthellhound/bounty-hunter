@@ -1755,8 +1755,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.kv-val.masked { color: var(--text-dim); }
+.kv-val.masked { color: var(--text-dim); font-family: var(--font-mono, ui-monospace, monospace); }
 .kv-val.unset { color: var(--faint); }
+.kv-val.shown { color: var(--text); white-space: normal; word-break: break-all; }
+.kv-eye {
+  background: none; border: none; color: var(--faint); cursor: pointer;
+  flex: none; display: flex; align-items: center; padding: 2px;
+}
+.kv-eye:hover { color: #ff8a5c; }
 .kv-del {
   background: none;
   border: none;

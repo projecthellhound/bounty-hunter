@@ -57,9 +57,14 @@ KNOWN_PROVIDERS = ("nvidia", "openai", "anthropic", "gemini", "ollama")
 # ── config / settings (same ~/.beast/config.json the CLI /model, /setup, /apikey write) ──
 def _redacted_config() -> dict:
     from hellhound.core.ai_utils import load_config
+    from hellhound.core.commands import _mask_secret
     cfg = load_config()
     api_keys = cfg.get("api_keys", {}) or {}
     return {
+        # masked preview per provider so the Settings panel can SHOW which key
+        # is set (last few chars) without shipping the secret; the full value
+        # is fetched on demand via /api/apikey/reveal when the eye is clicked.
+        "provider_keys": {p: _mask_secret(str(v)) for p, v in api_keys.items() if v and p in KNOWN_PROVIDERS},
         "orchestrator_provider": cfg.get("orchestrator_provider", cfg.get("ai_provider", "nvidia")),
         "orchestrator_model": cfg.get("orchestrator_model", cfg.get("ai_model", "")),
         "synthesizer_provider": cfg.get("synthesizer_provider", cfg.get("ai_provider", "nvidia")),
@@ -105,6 +110,27 @@ async def post_apikey(payload: dict):
     cfg = load_config()
     cfg.setdefault("api_keys", {})[provider] = key
     save_config(cfg)
+    return {"status": "success", "provider": provider}
+
+
+@app.get("/api/apikey/reveal")
+def reveal_apikey(provider: str):
+    """Return the full provider key for the Settings eye toggle. Safe on the
+    single-user desktop/localhost build; gate behind auth before any multi-user
+    deployment (see the login plan)."""
+    from hellhound.core.ai_utils import load_config
+    key = (load_config().get("api_keys", {}) or {}).get(str(provider).strip().lower(), "")
+    return {"provider": provider, "key": key or ""}
+
+
+@app.post("/api/apikey/delete")
+async def delete_apikey(payload: dict):
+    from hellhound.core.ai_utils import load_config, save_config
+    provider = str(payload.get("provider", "")).strip().lower()
+    cfg = load_config()
+    if provider in (cfg.get("api_keys") or {}):
+        del cfg["api_keys"][provider]
+        save_config(cfg)
     return {"status": "success", "provider": provider}
 
 

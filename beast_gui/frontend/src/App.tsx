@@ -119,6 +119,7 @@ interface Config {
   fuzz_rate_limit: number;
   max_agent_iterations: number;
   configured_providers: string[];
+  provider_keys: Record<string, string>;  // provider → masked preview
 }
 
 const SEV_ORDER: Record<string, number> = {
@@ -292,6 +293,16 @@ const IcoUnlink = () => (
 const IcoFolder = () => (
   <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
     <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+  </svg>
+);
+const IcoEye = () => (
+  <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" /><circle cx="12" cy="12" r="3" />
+  </svg>
+);
+const IcoEyeOff = () => (
+  <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9.9 4.24A9.1 9.1 0 0 1 12 4c6.5 0 10 7 10 7a13.2 13.2 0 0 1-1.67 2.68M6.1 6.1A13.3 13.3 0 0 0 2 12s3.5 7 10 7a9.1 9.1 0 0 0 4-.9" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /><path d="M3 3l18 18" />
   </svg>
 );
 
@@ -2289,6 +2300,22 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
     const r = await fetch(`${API}/api/config`); setCfg(await r.json());
   };
 
+  // eye toggle — fetch the full key on demand, re-hide on second click
+  const [revealed, setRevealed] = useState<Record<string, string>>({});
+  const toggleReveal = async (provider: string) => {
+    if (revealed[provider] !== undefined) { setRevealed((m) => { const n = { ...m }; delete n[provider]; return n; }); return; }
+    try {
+      const d = await fetch(`${API}/api/apikey/reveal?provider=${encodeURIComponent(provider)}`).then((r) => r.json());
+      setRevealed((m) => ({ ...m, [provider]: d.key || "" }));
+    } catch { /* ignore */ }
+  };
+  const clearKey = async (provider: string) => {
+    await fetch(`${API}/api/apikey/delete`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider }) });
+    setRevealed((m) => { const n = { ...m }; delete n[provider]; return n; });
+    flash(`${provider} key cleared`);
+    const r = await fetch(`${API}/api/config`); setCfg(await r.json());
+  };
+
   const saveToolKey = async (tool: string, value: string) => {
     if (!tool.trim() || !value.trim()) return;
     await fetch(`${API}/api/tool-keys`, {
@@ -2357,7 +2384,21 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
           )}
           {cfg && tab === "llm-keys" && (
             <>
-              <p className="settings-hint">Keys for the model providers powering the orchestrator/synthesizer.</p>
+              <p className="settings-hint">Keys for the model providers powering the orchestrator/synthesizer. Stored in <code>~/.beast/config.json</code>.</p>
+              {Object.keys(cfg.provider_keys || {}).length > 0 && (
+                <div className="kv-list">
+                  {Object.entries(cfg.provider_keys).map(([p, masked]) => (
+                    <div className="kv-row" key={p}>
+                      <span className="kv-key">{p}</span>
+                      <span className={`kv-val masked ${revealed[p] !== undefined ? "shown" : ""}`}>{revealed[p] !== undefined ? (revealed[p] || "(empty)") : masked}</span>
+                      <button className="kv-eye" title={revealed[p] !== undefined ? "Hide" : "Reveal full key"} onClick={() => toggleReveal(p)}>
+                        {revealed[p] !== undefined ? <IcoEyeOff /> : <IcoEye />}
+                      </button>
+                      <button className="kv-del" title="Clear this key" onClick={() => clearKey(p)}>✕</button>
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="key-status">
                 {PROVIDERS.filter((p) => p !== "ollama").map((p) => (
                   <span key={p} className={`chip ${cfg.configured_providers.includes(p) ? "on" : ""}`}>
@@ -2373,7 +2414,7 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
               <Field label="API key">
                 <input type="password" value={keyValue} placeholder="paste key — stored in ~/.beast/config.json" onChange={(e) => setKeyValue(e.target.value)} />
               </Field>
-              <button className="primary" onClick={saveKey}>Save key</button>
+              <button className="primary" onClick={saveKey}>{cfg.configured_providers.includes(keyProvider) ? "Update key" : "Save key"}</button>
             </>
           )}
           {tab === "tool-keys" && (
