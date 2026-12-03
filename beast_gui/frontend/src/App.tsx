@@ -361,6 +361,13 @@ export default function App() {
     wsRef.current?.send(JSON.stringify({ type: "run_tool", tool, args, target, run_id: runId }));
     return runId;
   }, []);
+  const stopTool = useCallback((runId: string) => {
+    wsRef.current?.send(JSON.stringify({ type: "stop_tool_run", run_id: runId }));
+  }, []);
+  // Hand a Tools result to the AI to investigate. If the target already lives in
+  // a program AND has a chat, ask whether to continue that chat or spin up a new
+  // one attached to the program; otherwise go straight to the target's chat.
+  const [investigate, setInvestigate] = useState<null | { target: string; text: string; program: string; programLabel: string; sessionId: string }>(null);
   const [input, setInput] = useState("");
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -782,6 +789,24 @@ export default function App() {
     }
     setUserScrolled(false);
   }, [activeTarget]);
+
+  // Hand a Tools result to the AI to investigate. If the target already lives in
+  // a program AND has a chat, ask whether to continue that chat or spin up a new
+  // one attached to the program; otherwise go straight to the target's chat.
+  const investigateWithAI = useCallback((tool: string, target: string, result: any) => {
+    let summary = typeof result === "string" ? result : JSON.stringify(result, null, 2);
+    if (summary.length > 4000) summary = summary.slice(0, 4000) + "\n…(truncated)";
+    const text = `I ran the \`${tool}\` tool directly on \`${target}\` (outside your loop) and got the result below. Investigate it: what's genuinely interesting, what's a real/confirmed issue vs noise, and the next concrete steps to validate.\n\n\`\`\`json\n${summary}\n\`\`\``;
+    const prog = programs.find((p) => p.targets.includes(target) || p.targets.some((t) => apexDomain(t) === apexDomain(target)));
+    const existing = sessions.find((s) => s.target === target);
+    if (prog && existing) {
+      setInvestigate({ target, text, program: prog.name, programLabel: prog.display_name, sessionId: existing.id });
+    } else {
+      setNavView("chat");
+      switchTarget(target);
+      setTimeout(() => sendText(text), 250);
+    }
+  }, [programs, sessions, switchTarget, sendText]);
 
   const toggleProgram = useCallback((name: string) => {
     setCollapsedPrograms((prev) => {
@@ -1417,7 +1442,7 @@ export default function App() {
             initialToken={testerInit && testerInit.tool === "jwt" ? testerInit.value : ""}
             onClose={() => { setNavView("chat"); setTesterInit(null); }} />
         ) : navView === "tools" ? (
-          <ToolsView activeTarget={activeTarget} targets={targets} toolRuns={toolRuns} runTool={runTool} onClose={() => setNavView("chat")} />
+          <ToolsView activeTarget={activeTarget} targets={targets} toolRuns={toolRuns} runTool={runTool} stopTool={stopTool} onInvestigate={investigateWithAI} onClose={() => setNavView("chat")} />
         ) : navView === "findings" ? (
           <FindingsView programs={programs} targets={targets} activeTarget={activeTarget}
             onOpenChat={(t) => switchTarget(t)}
@@ -1830,6 +1855,34 @@ export default function App() {
       </aside>
 
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+      {investigate && (
+        <div className="modal-backdrop" onClick={() => setInvestigate(null)}>
+          <div className="modal invest-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head"><span>Investigate with AI</span><button onClick={() => setInvestigate(null)}>✕</button></div>
+            <div className="modal-body">
+              <p className="invest-p"><code>{investigate.target}</code> is in the <strong>{investigate.programLabel}</strong> program and already has a chat. Where should the investigation go?</p>
+              <div className="invest-choices">
+                <button className="invest-choice" onClick={() => {
+                  const { sessionId, text } = investigate; setInvestigate(null);
+                  setNavView("chat"); switchSession(sessionId); setTimeout(() => sendText(text), 250);
+                }}>
+                  <span className="invest-choice-t">Continue the existing chat</span>
+                  <span className="invest-choice-d">Add this to the conversation already open on {investigate.target}.</span>
+                </button>
+                <button className="invest-choice" onClick={() => {
+                  const { target, program, text } = investigate; setInvestigate(null);
+                  setNavView("chat");
+                  wsRef.current?.send(JSON.stringify({ type: "new_session_for_program", target, program }));
+                  setTimeout(() => sendText(text), 300);
+                }}>
+                  <span className="invest-choice-t">New chat, attached to {investigate.programLabel}</span>
+                  <span className="invest-choice-d">Start a fresh conversation on {investigate.target}, kept under the program.</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       {ctxMenu && (
         <>
           <div className="ctx-backdrop" onClick={() => setCtxMenu(null)} onContextMenu={(e) => { e.preventDefault(); setCtxMenu(null); }} />
@@ -2313,11 +2366,13 @@ function CorsTool({ initialUrl }: { initialUrl: string }) {
 // Every runnable scanner as a card with its own flags (rendered from the
 // tool's parameter schema) — run it directly on a target, no AI loop. Output
 // streams in from the executor over the chat WS.
-interface ToolSpecJson { name: string; description: string; category: string; parameters: any }
-function ToolsView({ activeTarget, targets, toolRuns, runTool, onClose }: {
+interface ToolSpecJson { name: string; description: string; category: string; parameters: any; binary?: string; available?: boolean; install_hint?: string }
+function ToolsView({ activeTarget, targets, toolRuns, runTool, stopTool, onInvestigate, onClose }: {
   activeTarget: string; targets: string[];
   toolRuns: Record<string, { tool: string; log: any[]; result: any; done: boolean }>;
   runTool: (tool: string, args: Record<string, any>, target: string) => string;
+  stopTool: (runId: string) => void;
+  onInvestigate: (tool: string, target: string, result: any) => void;
   onClose: () => void;
 }) {
   useEffect(() => {
@@ -2364,7 +2419,7 @@ function ToolsView({ activeTarget, targets, toolRuns, runTool, onClose }: {
               <datalist id="tools-targets">{targets.map((t) => <option key={t} value={t} />)}</datalist>
             </div>
             <div className="tools-grid">
-              {filtered.map((t) => <ToolCard key={t.name} spec={t} target={target} runTool={runTool} toolRuns={toolRuns} />)}
+              {filtered.map((t) => <ToolCard key={t.name} spec={t} target={target} runTool={runTool} stopTool={stopTool} onInvestigate={onInvestigate} toolRuns={toolRuns} />)}
               {filtered.length === 0 && <div className="cors-empty">No tools match.</div>}
             </div>
           </div>
@@ -2442,14 +2497,17 @@ function ToolResultView({ result }: { result: any }) {
   );
 }
 
-function ToolCard({ spec, target, runTool, toolRuns }: {
+function ToolCard({ spec, target, runTool, stopTool, onInvestigate, toolRuns }: {
   spec: ToolSpecJson; target: string;
   runTool: (tool: string, args: Record<string, any>, target: string) => string;
+  stopTool: (runId: string) => void;
+  onInvestigate: (tool: string, target: string, result: any) => void;
   toolRuns: Record<string, { tool: string; log: any[]; result: any; done: boolean }>;
 }) {
   const props: Record<string, any> = spec.parameters?.properties || {};
   const required: string[] = spec.parameters?.required || [];
   const targetKeys = ["target", "domain", "url", "host", "hostname"];
+  const LS_KEY = `beast.tool.${spec.name}.args`;
   const [open, setOpen] = useState(false);
   const [args, setArgs] = useState<Record<string, any>>(() => {
     const init: Record<string, any> = {};
@@ -2459,13 +2517,18 @@ function ToolCard({ spec, target, runTool, toolRuns }: {
       const preset = presetFor(spec.name, k);
       init[k] = preset?.multi && typeof d === "string" ? d.split(",").map((s) => s.trim()).filter(Boolean) : d;
     }
+    // restore last-used options for this tool (remembers your picks)
+    try { const saved = JSON.parse(localStorage.getItem(LS_KEY) || "null"); if (saved && typeof saved === "object") Object.assign(init, saved); } catch { /* ignore */ }
     return init;
   });
   const [runId, setRunId] = useState<string | null>(null);
   const run = runId ? toolRuns[runId] : null;
   const busy = !!run && !run.done;
+  const unavailable = spec.available === false;
+  // required params not covered by the shared Target field
+  const missingRequired = required.filter((k) => !targetKeys.includes(k) && (args[k] === undefined || args[k] === "" || (Array.isArray(args[k]) && !args[k].length)));
 
-  const set = (k: string, val: any) => setArgs((a) => ({ ...a, [k]: val }));
+  const set = (k: string, val: any) => setArgs((a) => { const next = { ...a, [k]: val }; try { localStorage.setItem(LS_KEY, JSON.stringify(next)); } catch { /* ignore */ } return next; });
   const fire = () => {
     const finalArgs: Record<string, any> = {};
     for (const [k, v] of Object.entries(args)) {
@@ -2505,13 +2568,14 @@ function ToolCard({ spec, target, runTool, toolRuns }: {
     <div className={`tool-card ${open ? "open" : ""}`}>
       <div className="tc-head" onClick={() => setOpen((o) => !o)}>
         <span className="tc-name">{spec.name}</span>
+        {spec.binary && <span className={`tc-avail ${unavailable ? "off" : "on"}`} title={unavailable ? `needs ${spec.binary} — ${spec.install_hint}` : `${spec.binary} ready`}>{unavailable ? `needs ${spec.binary}` : "ready"}</span>}
         <span className="tc-caret">{open ? "▾" : "▸"}</span>
       </div>
       <div className="tc-desc">{spec.description}</div>
       {open && (
         <>
           <div className="tc-form">
-            {Object.entries(props).filter(([k]) => !["target"].includes(k) || true).map(([k, p]) => (
+            {Object.entries(props).map(([k, p]) => (
               <div className="tc-field" key={k}>
                 <label>{k}{required.includes(k) && <span className="tc-req">*</span>}</label>
                 {control(k, p)}
@@ -2520,8 +2584,12 @@ function ToolCard({ spec, target, runTool, toolRuns }: {
             ))}
             {Object.keys(props).length === 0 && <div className="tc-noargs">No options — runs on the Target above.</div>}
           </div>
+          {unavailable && <div className="tc-warn">Needs <code>{spec.binary}</code> — <span>{spec.install_hint}</span></div>}
           <div className="tc-actions">
-            <button className="tc-run" disabled={busy} onClick={fire}>{busy ? "Running…" : "Run"}</button>
+            {busy
+              ? <button className="tc-stop" onClick={() => runId && stopTool(runId)}>Stop</button>
+              : <button className="tc-run" disabled={unavailable || missingRequired.length > 0} title={missingRequired.length ? `Set: ${missingRequired.join(", ")}` : ""} onClick={fire}>Run</button>}
+            {missingRequired.length > 0 && !busy && <span className="tc-miss">needs {missingRequired.join(", ")}</span>}
           </div>
           {run && (
             <div className="tc-output">
@@ -2533,6 +2601,12 @@ function ToolCard({ spec, target, runTool, toolRuns }: {
               })}
               {run.done && <ToolResultView result={run.result} />}
               {busy && <div className="tc-line k-status">running…</div>}
+              {run.done && run.result != null && (
+                <button className="tc-invest" onClick={() => onInvestigate(spec.name, target, run.result)}>
+                  <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4-4" /></svg>
+                  Investigate with AI
+                </button>
+              )}
             </div>
           )}
         </>

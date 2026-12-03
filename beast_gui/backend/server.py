@@ -395,21 +395,48 @@ _TOOLS_CATEGORY = {
 }
 
 
+# Tools that shell out to an external binary — so the panel can show a
+# "ready / needs <binary>" badge. Anything not listed is pure-Python (always
+# runnable). Install hints come from toolcheck.
+_TOOL_BINARY = {
+    "nuclei_scan": "nuclei", "gau_nuclei_sweep": "nuclei", "subfinder": "subfinder",
+    "httpx": "httpx", "katana": "katana", "spider": "spider", "dalfox_scan": "dalfox",
+    "sqlmap_scan": "sqlmap", "wpscan_scan": "wpscan", "trufflehog_scan": "trufflehog",
+    "jsluice": "jsluice", "gowitness": "gowitness", "subzy": "subzy", "param_discover": "arjun",
+    "content_discovery": "ffuf", "fuzz_hunter": "ffuf", "vhost_fuzz": "ffuf",
+    "nmap_service_scan": "nmap", "port_scan": "naabu", "port_service_scan": "naabu",
+    "alt_port_scan": "naabu", "wayback_urls": "gau", "waymore": "waymore",
+    "dns_bruteforce": "dnsx", "gf_patterns": "gf", "hydra": "hydra", "js_miner": "jsluice",
+}
+
+
 @app.get("/api/tools")
 def get_tools():
     """Runnable scan/recon tools for the Tools panel — each with its parameter
     schema so the GUI can render a card with the tool's own flags/options, and
-    run it directly (no AI loop). Bookkeeping/memory tools are filtered out."""
+    run it directly (no AI loop). Bookkeeping/memory tools are filtered out.
+    Each carries a binary-availability flag so the card can warn before a run
+    that would just fail with 'not installed'."""
     from hellhound.core.agent import TOOL_REGISTRY
+    from hellhound.core.toolcheck import get_binary_path, OTHER_TOOLS, PD_TOOLS
     out = []
     for name, spec in sorted(TOOL_REGISTRY.items()):
         if name in _TOOLS_EXCLUDE:
             continue
+        binary = _TOOL_BINARY.get(name)
+        if binary:
+            available = bool(get_binary_path(binary))
+            hint = OTHER_TOOLS.get(binary) or (f"pdtm -i {binary}" if binary in PD_TOOLS else "")
+        else:
+            available, hint = True, ""
         out.append({
             "name": name,
             "description": str(spec.description or "")[:320],
             "category": _TOOLS_CATEGORY.get(name, "Other"),
             "parameters": spec.parameters or {},
+            "binary": binary or "",
+            "available": available,
+            "install_hint": str(hint or "")[:200],
         })
     return {"tools": out}
 
@@ -1421,6 +1448,8 @@ async def ws_endpoint(ws: WebSocket):
 
     # ── Tools panel: run a single tool executor directly (no AI loop) and
     #    stream its emit output straight to the GUI, Burp-plugin style. ──
+    tool_cancels: Dict[str, "threading.Event"] = {}  # run_id -> Stop flag
+
     async def _run_tool_stream(tool: str, args: dict, tname: str, run_id: str):
         import queue as _q
         from hellhound.core.agent import TOOL_REGISTRY
@@ -1430,6 +1459,9 @@ async def ws_endpoint(ws: WebSocket):
             await ws.send_json({"type": "tool_run_done", "run_id": run_id, "result": {"error": "unknown tool"}})
             return
         emit = GuiEmit()
+        cancel = threading.Event()        # Stop button -> kills the subprocess tool
+        emit._cancel_check = cancel.is_set
+        tool_cancels[run_id] = cancel
         await ws.send_json({"type": "tool_run_start", "run_id": run_id, "tool": tool})
         try:
             tgt = await asyncio.get_event_loop().run_in_executor(None, create_or_load_target, (tname or "default"))
@@ -1450,7 +1482,9 @@ async def ws_endpoint(ws: WebSocket):
             result = await fut
         except Exception as e:  # noqa
             result = {"error": f"{type(e).__name__}: {e}"}
-        await ws.send_json({"type": "tool_run_done", "run_id": run_id,
+        finally:
+            tool_cancels.pop(run_id, None)
+        await ws.send_json({"type": "tool_run_done", "run_id": run_id, "stopped": cancel.is_set(),
                             "result": result if isinstance(result, (dict, list, str, int, float, bool, type(None))) else str(result)})
 
     await _send_scope()  # initial engagement rules for the active chat
@@ -1470,6 +1504,10 @@ async def ws_endpoint(ws: WebSocket):
                     str(msg.get("tool", "")), msg.get("args") or {},
                     str(msg.get("target", "")).strip(), str(msg.get("run_id", ""))))
                 _rt.add_done_callback(lambda t: t.exception() and None)
+            elif mtype == "stop_tool_run":
+                ev = tool_cancels.get(str(msg.get("run_id", "")))
+                if ev:
+                    ev.set()
             elif mtype == "switch_target":
                 # Attach (or detach, name="") a target to the CURRENT chat — the
                 # conversation stays; only its scope changes.

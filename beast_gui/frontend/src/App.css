@@ -2573,6 +2573,27 @@
 .tc-actions { padding: 0 14px 14px; }
 .tc-run { background: #ff8a5c; color: #1a1205; border: none; border-radius: 8px; font-size: 13px; font-weight: 600; padding: 8px 22px; cursor: pointer; }
 .tc-run:disabled { opacity: .5; cursor: default; }
+.tc-stop { background: transparent; border: 1px solid var(--red-dim, #c13c40); color: var(--red, #e5484d); border-radius: 8px; font-size: 13px; font-weight: 600; padding: 8px 22px; cursor: pointer; }
+.tc-stop:hover { background: var(--red-bg, #2a1113); }
+.tc-actions { display: flex; align-items: center; gap: 10px; }
+.tc-miss { font-size: 11px; color: var(--faint); }
+.tc-avail { font-size: 10px; font-weight: 700; letter-spacing: .3px; text-transform: uppercase; padding: 2px 7px; border-radius: 10px; }
+.tc-avail.on { background: #16261b; color: #4caf6e; }
+.tc-avail.off { background: #2a2110; color: #e0a84e; }
+.tc-warn { margin: 0 14px 10px; font-size: 11.5px; color: #e0a84e; line-height: 1.5; }
+.tc-warn code { color: var(--text); background: var(--panel-2); padding: 1px 5px; border-radius: 4px; }
+.tc-warn span { color: var(--muted); }
+.tc-invest { display: inline-flex; align-items: center; gap: 7px; margin-top: 12px; background: transparent; border: 1px solid var(--border); color: var(--text-dim); font-family: inherit; font-size: 12.5px; padding: 8px 14px; border-radius: 8px; cursor: pointer; }
+.tc-invest:hover { border-color: #ff8a5c; color: #ff8a5c; }
+/* investigate decision modal */
+.invest-modal { max-width: 480px; width: 480px; }
+.invest-p { font-size: 13px; color: var(--text-dim); line-height: 1.6; margin: 0 0 14px; }
+.invest-p code { color: var(--text); background: var(--panel-2); padding: 1px 6px; border-radius: 4px; font-size: 12px; }
+.invest-choices { display: flex; flex-direction: column; gap: 10px; }
+.invest-choice { display: flex; flex-direction: column; gap: 4px; text-align: left; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 13px 15px; cursor: pointer; }
+.invest-choice:hover { border-color: #ff8a5c; }
+.invest-choice-t { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.invest-choice-d { font-size: 12px; color: var(--muted); line-height: 1.5; }
 .tc-output { margin: 0 14px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); padding: 10px 12px; max-height: 360px; overflow: auto; }
 .tc-line { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; line-height: 1.55; color: var(--text-dim); white-space: pre-wrap; word-break: break-word; }
 .tc-line.k-warn { color: #e0a84e; }
