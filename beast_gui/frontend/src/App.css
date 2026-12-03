@@ -2592,8 +2592,10 @@
 .invest-choices { display: flex; flex-direction: column; gap: 10px; }
 .invest-choice { display: flex; flex-direction: column; gap: 4px; text-align: left; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 13px 15px; cursor: pointer; }
 .invest-choice:hover { border-color: #ff8a5c; }
+.invest-choice.primary { border-color: #ff8a5c; background: #2a1e12; }
 .invest-choice-t { font-size: 13.5px; font-weight: 600; color: var(--text); }
 .invest-choice-d { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.invest-sub { font-size: 10.5px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--faint); margin: 6px 2px 0; }
 .tc-output { margin: 0 14px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); padding: 10px 12px; max-height: 360px; overflow: auto; }
 .tc-line { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; line-height: 1.55; color: var(--text-dim); white-space: pre-wrap; word-break: break-word; }
 .tc-line.k-warn { color: #e0a84e; }

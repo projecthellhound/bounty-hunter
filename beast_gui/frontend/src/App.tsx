@@ -367,7 +367,7 @@ export default function App() {
   // Hand a Tools result to the AI to investigate. If the target already lives in
   // a program AND has a chat, ask whether to continue that chat or spin up a new
   // one attached to the program; otherwise go straight to the target's chat.
-  const [investigate, setInvestigate] = useState<null | { target: string; text: string; program: string; programLabel: string; sessionId: string }>(null);
+  const [investigate, setInvestigate] = useState<null | { target: string; text: string; program: string; programLabel: string }>(null);
   const [input, setInput] = useState("");
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -798,15 +798,24 @@ export default function App() {
     if (summary.length > 4000) summary = summary.slice(0, 4000) + "\n…(truncated)";
     const text = `I ran the \`${tool}\` tool directly on \`${target}\` (outside your loop) and got the result below. Investigate it: what's genuinely interesting, what's a real/confirmed issue vs noise, and the next concrete steps to validate.\n\n\`\`\`json\n${summary}\n\`\`\``;
     const prog = programs.find((p) => p.targets.includes(target) || p.targets.some((t) => apexDomain(t) === apexDomain(target)));
-    const existing = sessions.find((s) => s.target === target);
-    if (prog && existing) {
-      setInvestigate({ target, text, program: prog.name, programLabel: prog.display_name, sessionId: existing.id });
+    const hasChats = sessions.some((s) => s.target === target);
+    if (prog || hasChats) {
+      // known target — let the researcher pick which chat, or a new one in its program
+      setInvestigate({ target, text, program: prog?.name || "", programLabel: prog?.display_name || "" });
     } else {
+      // brand-new target we've never worked — just open a fresh chat on it
       setNavView("chat");
-      switchTarget(target);
-      setTimeout(() => sendText(text), 250);
+      wsRef.current?.send(JSON.stringify({ type: "new_session", target }));
+      setTimeout(() => sendText(text), 300);
     }
-  }, [programs, sessions, switchTarget, sendText]);
+  }, [programs, sessions, sendText]);
+  const investigateToProgram = useCallback((target: string, program: string, text: string) => {
+    setInvestigate(null); setNavView("chat");
+    wsRef.current?.send(JSON.stringify(program
+      ? { type: "new_session_for_program", target, program }
+      : { type: "new_session", target }));
+    setTimeout(() => sendText(text), 300);
+  }, [sendText]);
 
   const toggleProgram = useCallback((name: string) => {
     setCollapsedPrograms((prev) => {
@@ -834,6 +843,9 @@ export default function App() {
     setNavView("chat");
     if (id && id !== activeSession) wsRef.current?.send(JSON.stringify({ type: "switch_session", id }));
   }, [activeSession]);
+  const investigateToSession = useCallback((sessionId: string, text: string) => {
+    setInvestigate(null); setNavView("chat"); switchSession(sessionId); setTimeout(() => sendText(text), 300);
+  }, [switchSession, sendText]);
   const deleteSession = useCallback((id: string) => {
     const wasActive = id === activeSession;
     fetch(`${API}/api/sessions/delete`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) })
@@ -1855,34 +1867,34 @@ export default function App() {
       </aside>
 
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
-      {investigate && (
-        <div className="modal-backdrop" onClick={() => setInvestigate(null)}>
-          <div className="modal invest-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head"><span>Investigate with AI</span><button onClick={() => setInvestigate(null)}>✕</button></div>
-            <div className="modal-body">
-              <p className="invest-p"><code>{investigate.target}</code> is in the <strong>{investigate.programLabel}</strong> program and already has a chat. Where should the investigation go?</p>
-              <div className="invest-choices">
-                <button className="invest-choice" onClick={() => {
-                  const { sessionId, text } = investigate; setInvestigate(null);
-                  setNavView("chat"); switchSession(sessionId); setTimeout(() => sendText(text), 250);
-                }}>
-                  <span className="invest-choice-t">Continue the existing chat</span>
-                  <span className="invest-choice-d">Add this to the conversation already open on {investigate.target}.</span>
-                </button>
-                <button className="invest-choice" onClick={() => {
-                  const { target, program, text } = investigate; setInvestigate(null);
-                  setNavView("chat");
-                  wsRef.current?.send(JSON.stringify({ type: "new_session_for_program", target, program }));
-                  setTimeout(() => sendText(text), 300);
-                }}>
-                  <span className="invest-choice-t">New chat, attached to {investigate.programLabel}</span>
-                  <span className="invest-choice-d">Start a fresh conversation on {investigate.target}, kept under the program.</span>
-                </button>
+      {investigate && (() => {
+        const chats = sessions.filter((s) => s.target === investigate.target);
+        return (
+          <div className="modal-backdrop" onClick={() => setInvestigate(null)}>
+            <div className="modal invest-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-head"><span>Investigate with AI</span><button onClick={() => setInvestigate(null)}>✕</button></div>
+              <div className="modal-body">
+                <p className="invest-p">
+                  <code>{investigate.target}</code>{investigate.programLabel ? <> is in the <strong>{investigate.programLabel}</strong> program.</> : <> already has chats.</>} Where should the investigation go?
+                </p>
+                <div className="invest-choices">
+                  <button className="invest-choice primary" onClick={() => investigateToProgram(investigate.target, investigate.program, investigate.text)}>
+                    <span className="invest-choice-t">{investigate.program ? <>New chat in {investigate.programLabel}</> : <>New chat on {investigate.target}</>}</span>
+                    <span className="invest-choice-d">{investigate.program ? "Fresh conversation, kept under this program." : "Start a fresh conversation on this target."}</span>
+                  </button>
+                  {chats.length > 0 && <div className="invest-sub">or continue an existing chat</div>}
+                  {chats.map((s) => (
+                    <button key={s.id} className="invest-choice" onClick={() => investigateToSession(s.id, investigate.text)}>
+                      <span className="invest-choice-t">{s.title || "Untitled chat"}</span>
+                      <span className="invest-choice-d">{s.target || "scope-free"}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
       {ctxMenu && (
         <>
           <div className="ctx-backdrop" onClick={() => setCtxMenu(null)} onContextMenu={(e) => { e.preventDefault(); setCtxMenu(null); }} />
