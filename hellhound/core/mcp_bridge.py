@@ -529,7 +529,7 @@ def _mcp_voice(kind: str, name: str, count: Optional[int] = None, error: Optiona
     return line.format(name=display, count=count, error=error)
 
 
-def connect_mcp_server(name: str, config: Dict[str, Any], emit: Any = None) -> List[DiscoveredMCPTool]:
+def connect_mcp_server(name: str, config: Dict[str, Any], emit: Any = None, quiet: bool = False) -> List[DiscoveredMCPTool]:
     """
     Connects to one configured MCP server and returns its tools as
     DiscoveredMCPTool entries, each with a ready-to-call .call(args) that
@@ -561,7 +561,7 @@ def connect_mcp_server(name: str, config: Dict[str, Any], emit: Any = None) -> L
             parameters=schema,
             call=_make_call(name, tool_name),
         ))
-    if emit and hasattr(emit, "success"):
+    if emit and hasattr(emit, "success") and not quiet:
         emit.success(_mcp_voice("connected", name, count=len(discovered)))
     return discovered
 

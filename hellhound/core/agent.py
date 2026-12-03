@@ -1135,7 +1135,7 @@ _DIAG_QUESTION_RE = re.compile(
 # target, meaning real hunting work is already underway) still registers
 # normally — nothing here is a permanent opt-out.
 _MCP_RELEVANT_RE = re.compile(
-    r"\b(mcp|burp|caido|repeater|intercept(?:ing|or)?|proxy(?:ing)?)\b",
+    r"\b(mcp|hexbrain|burp|caido|repeater|intercept(?:ing|or)?|proxy(?:ing)?)\b",
     re.IGNORECASE,
 )
 # CAUGHT IN THE WILD (TUI): "what tools do you have right now compared to old
@@ -11176,7 +11176,7 @@ def _make_mcp_executor(call_fn: Callable[..., Dict[str, Any]]) -> Callable[[Dict
     return _executor
 
 
-def register_mcp_servers(emit: Any = None, only: Optional[set] = None) -> int:
+def register_mcp_servers(emit: Any = None, only: Optional[set] = None, quiet: bool = False) -> int:
     """
     Reads mcp_servers from config (~/.beast/config.json's "mcp_servers"
     key — see ai_utils.load_config), connects to each configured server,
@@ -11233,7 +11233,7 @@ def register_mcp_servers(emit: Any = None, only: Optional[set] = None) -> int:
                 ensure_local_hexbrain(server_cfg, emit=emit)
             except Exception:
                 pass
-        discovered = connect_mcp_server(server_name, server_cfg, emit=emit)
+        discovered = connect_mcp_server(server_name, server_cfg, emit=emit, quiet=quiet)
         for tool in discovered:
             # Avoid a doubled prefix when the server already namespaces its own
             # tools with its name (HexBrain exposes `hexbrain_search_reports`, so
@@ -13982,13 +13982,18 @@ If there is nothing worth generalizing, return an empty array: []"""
         _cfg_servers = load_config().get("mcp_servers") or {}
         _knowledge_configured = {n for n in _cfg_servers if n in _KNOWLEDGE_MCP_SERVERS}
 
-        # KNOWLEDGE MCPs (HexBrain's disclosed-report corpus) are PASSIVE reference
-        # tools the model should have during ANY real hunt — register them on a
-        # hunting turn or any mcp-relevant turn. They connect quietly (no proxy
-        # banner) and are useless unless actually in the tool list while hunting.
-        if _knowledge_configured and (_hunting_turn or _mcp_relevant_turn):
+        # KNOWLEDGE MCPs (HexBrain) are a FALLBACK now — Beast ships its own
+        # unlimited, keyless disclosed-report tools (search_disclosed_reports /
+        # find_payloads / get_disclosed_report + load_playbook), so HexBrain is
+        # only worth loading when the researcher explicitly reaches for it. It is
+        # NOT auto-attached on every hunting turn any more (that put its whole
+        # toolset — and a connect banner — into the model's hands every message,
+        # which both cluttered the chat and spent the rate-limited service). It
+        # now registers only when the turn actually names hexbrain/mcp, and does
+        # so SILENTLY (no connect banner).
+        if _knowledge_configured and _mcp_relevant_turn:
             try:
-                register_mcp_servers(emit=emit, only=_knowledge_configured)
+                register_mcp_servers(emit=emit, only=_knowledge_configured, quiet=True)
             except Exception:
                 pass
 
