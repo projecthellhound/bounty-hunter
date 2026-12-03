@@ -370,7 +370,7 @@ _TOOLS_EXCLUDE = {
     "find_payloads", "get_disclosed_report", "search_disclosed_reports", "hackerone_policy",
     "hackerone_search", "hackerone_stats", "listener", "browser_control", "run_terminal_command",
     "stealth", "profile", "save_auth_flow", "replay_auth_flow", "capture_identity", "swap_session",
-    "race_test", "response_diff", "replay_request", "delegate", "update_plan",
+    "race_test", "response_diff", "replay_request", "delegate", "update_plan", "set_handle",
 }
 _TOOLS_CATEGORY = {
     "subfinder": "Subdomains", "crtsh_subdomains": "Subdomains", "permute_subdomains": "Subdomains",

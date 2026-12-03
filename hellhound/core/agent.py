@@ -1138,6 +1138,17 @@ _MCP_RELEVANT_RE = re.compile(
     r"\b(mcp|hexbrain|burp|caido|repeater|intercept(?:ing|or)?|proxy(?:ing)?)\b",
     re.IGNORECASE,
 )
+# An explicit, whole-message "set my handle" command. Matched deterministically
+# so it ALWAYS works — the casual-turn model sometimes blanks on these, and
+# there's nothing to reason about: the researcher said what to call them.
+_HANDLE_CMD_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:set|change|update|make)\s+(?:my|the|your|ur)\s+(?:handle|handler|name|callsign|alias|call\s*sign)\s+(?:to|as|=|:)\s*"
+    r"|call\s+me\s+"
+    r"|my\s+(?:handle|handler|name|callsign|alias)\s+(?:is|=|:)\s*"
+    r")['\"]?(?P<name>[A-Za-z0-9][\w\-.]{0,40})['\"]?\s*[.!]?\s*$",
+    re.IGNORECASE,
+)
 # CAUGHT IN THE WILD (TUI): "what tools do you have right now compared to old
 # archi" used to match here (via a generic \btools?\b...you have alternation)
 # and fire a Burp+Caido connection attempt — which, with Caido's MCP server not
@@ -8850,8 +8861,42 @@ def _execute_get_engagement_rules(args: Dict[str, Any], target: Any, emit: Any) 
     }
 
 
+def _execute_set_handle(args: Dict[str, Any], target: Target, emit: Any) -> Dict[str, Any]:
+    """Save the researcher's handle — what Beast addresses them by — when they
+    tell it what to call them ('call me X', 'set my handle to X'). Writes the
+    same ~/.beast/config.json key the /handle command does, so it persists
+    across every future session. The model should just DO this when asked,
+    instead of telling the researcher to run /handle themselves."""
+    from hellhound.core.ai_utils import load_config, save_config
+    name = str(args.get("name") or "").strip()
+    if not name:
+        return {"error": "set_handle needs a 'name' — the handle the researcher wants to go by."}
+    name = name[:64]
+    cfg = load_config()
+    prev = (cfg.get("researcher_handle") or "").strip()
+    cfg["researcher_handle"] = name
+    try:
+        save_config(cfg)
+    except Exception as e:
+        return {"error": f"couldn't save handle: {e}"}
+    return {"status": "success", "researcher_handle": name, "previous": prev or None,
+            "note": f"Saved — I'll call you {name} from here on, and it persists across every future session."}
+
+
 # Tool Registry Map
 TOOL_REGISTRY: Dict[str, ToolSpec] = {
+    "set_handle": ToolSpec(
+        name="set_handle",
+        description="Save the researcher's handle — the name you address them by — the moment they tell you what to call them (e.g. 'call me X', 'set my handle to X', 'my name is X', 'change my handle to X'). Persists to disk config across ALL future sessions. Just do it when asked; never tell them to run /handle themselves. Not for the codebase author's handle (l4zz3rj0d) — only for what THIS researcher wants to be called.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "The handle/name the researcher wants to be called."}
+            },
+            "required": ["name"],
+        },
+        executor=_execute_set_handle,
+    ),
     "read_artifact": ToolSpec(
         name="read_artifact",
         description="Read a line-range slice of a raw tool output artifact saved to target storage (~/.beast/targets/<target>/raw/). Use this tool when previous tool output was truncated (indicated by [FULL OUTPUT SAVED: ...]) and you need to inspect a specific line range or middle section of the output.",
@@ -13322,7 +13367,7 @@ If there is nothing worth generalizing, return an empty array: []"""
         # host — gating it on is_in_scope would make it unable to do the one thing it's
         # for; delete_file's only "target" is a bare filename, which _extract_target_
         # from_args would wrongly try to parse as a host/URL).
-        if tool_name in ("record_finding", "dismiss_finding", "export_report", "read_artifact", "manage_scope", "manage_program", "save_file", "delete_file", "cookie_inspector", "recall_patterns", "working_memory", "capture_identity", "swap_session", "generate_hypotheses", "update_hypothesis", "load_playbook", "save_auth_flow", "profile", "map_surface", "stealth", "self_audit", "check_tasks"):
+        if tool_name in ("record_finding", "dismiss_finding", "export_report", "read_artifact", "manage_scope", "manage_program", "save_file", "delete_file", "cookie_inspector", "recall_patterns", "working_memory", "capture_identity", "swap_session", "generate_hypotheses", "update_hypothesis", "load_playbook", "save_auth_flow", "profile", "map_surface", "stealth", "self_audit", "check_tasks", "set_handle"):
             return spec.executor(args, self.target, emit)
 
         target_candidate = self._extract_target_from_args(args)
@@ -13900,6 +13945,31 @@ If there is nothing worth generalizing, return an empty array: []"""
         """
         Main autonomous reasoning and conversational loop.
         """
+        # Deterministic handle-set: an explicit "set my handle to X" / "call me
+        # X" message saves the researcher handle directly and confirms, without
+        # a model round-trip. The casual-turn path sometimes blanks on these
+        # (NIM/Nemotron returning an empty generation), and there's nothing to
+        # reason about — they told us what to call them, so just do it.
+        _hs = _HANDLE_CMD_RE.match(user_text or "")
+        if _hs:
+            _name = _hs.group("name").strip()[:64]
+            _bad = {"later", "back", "now", "then", "again", "maybe", "that", "this", "it", "please"}
+            if _name and _name.lower() not in _bad:
+                from hellhound.core.ai_utils import load_config as _lc, save_config as _sc
+                _c = _lc(); _prev = (_c.get("researcher_handle") or "").strip()
+                _c["researcher_handle"] = _name; _sc(_c)
+                _reply = (f"Done — I'll call you **{_name}** from now on"
+                          + (f" (was {_prev})" if _prev and _prev != _name else "")
+                          + ". Saved to config, so it sticks across every future session.")
+                self.history.append({"role": "user", "content": user_text})
+                self.history.append({"role": "assistant", "content": _reply})
+                try:
+                    self.target.state["history"] = self.history
+                    from hellhound.core.tasks import save_target as _st
+                    _st(self.target)
+                except Exception:
+                    pass
+                return _reply
         # CAUGHT IN THE WILD (2026-11): a researcher on a non-native-tool-
         # calling provider (prompted-JSON mode — the model writes the tool
         # call as text instead of using a structured API, a known NVIDIA
@@ -14217,12 +14287,14 @@ If there is nothing worth generalizing, return an empty array: []"""
         # way to be answered correctly even after the researcher set a handle.
         researcher_handle = (cfg.get("researcher_handle") or "").strip()
         researcher_line = (
-            f"RESEARCHER: {researcher_handle} (set via /handle, saved to disk config — persists across sessions, not session-scoped)"
+            f"RESEARCHER: {researcher_handle} (the name they chose, saved to disk config — persists across sessions, not session-scoped)"
             if researcher_handle
-            else "RESEARCHER: not set — they haven't run /handle <name> yet, so you don't have a name for them. "
-                 "If asked, say plainly it's not set and that /handle <name> sets it. Once set it is saved to disk "
-                 "config and persists across every future session — do NOT say it only lasts for this session, "
-                 "and do NOT claim to remember something from a prior session you have no record of here."
+            else "RESEARCHER IDENTITY: NOT SET — you do NOT know who you're talking to, and you must NOT assume it's "
+                 "'l4zz3rj0d' (that's just the handle of whoever wrote this codebase, a fact about the code's author — "
+                 "NOT the identity of the person in this chat). If asked who they are, say plainly their handle isn't "
+                 "set and ask what they'd like you to call them. The MOMENT they tell you a name to go by (e.g. 'call me "
+                 "X', 'set my handle to X', 'my name is X'), CALL the set_handle tool to save it — don't tell them to "
+                 "run /handle themselves, just do it. It's saved to disk and persists across every future session."
         )
 
         # Iteration ceiling: explicit arg wins, else the configured value. A
