@@ -1749,11 +1749,16 @@ def _ensure_brain_running() -> bool:
     mode = "start" if built else "dev"
     try:
         log_file = open("/tmp/beast-brain.log", "a")
+        # BRAIN_OPEN_API=true: this is a LOCAL single-user viewer, not a public
+        # SaaS — no API-key gate (keysRequired() would otherwise be true in the
+        # production `next start` mode and lock the data behind a key nobody has).
+        brain_env = {**os.environ, "BRAIN_OPEN_API": "true"}
         _brain_proc = subprocess.Popen(
             ["/bin/sh", str(next_shim), mode, "--port", "3220"],
             cwd=str(brain_dir),
             stdout=log_file,
             stderr=subprocess.STDOUT,
+            env=brain_env,
             preexec_fn=os.setsid if hasattr(os, "setsid") else None,
         )
         return True

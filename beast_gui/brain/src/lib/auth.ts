@@ -61,12 +61,12 @@ export function createSession(userId: number): { value: string; maxAge: number }
 }
 
 export async function currentUser(): Promise<User | null> {
-  const value = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (!value) return null;
-  const u = db().prepare(
-    "SELECT u.id, u.email, u.name, u.picture, u.created_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.expires_at > ?"
-  ).get(sha(value), Date.now()) as User | undefined;
-  return u ?? null;
+  // This vendored, single-user fork has NO auth database — db() returns a mock
+  // object, so calling .prepare() on it throws. A stray 'session' cookie in the
+  // visitor's browser (a very common cookie name) would otherwise hit that path
+  // and crash the whole page with "This page could not be loaded". There's no
+  // real user to resolve here, so just report nobody signed in.
+  return null;
 }
 
 export async function endSession() {
