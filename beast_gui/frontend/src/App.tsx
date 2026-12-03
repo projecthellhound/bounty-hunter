@@ -2600,7 +2600,7 @@ function ToolCard({ spec, target, runTool, stopTool, onInvestigate, toolRuns }: 
   };
 
   return (
-    <div className={`tool-card ${open ? "open" : ""}`}>
+    <div className={`trun-card ${open ? "open" : ""}`}>
       <div className="tc-head" onClick={() => setOpen((o) => !o)}>
         <span className="tc-name">{spec.name}</span>
         {spec.binary && <span className={`tc-avail ${unavailable ? "off" : "on"}`} title={unavailable ? `needs ${spec.binary} — ${spec.install_hint}` : `${spec.binary} ready`}>{unavailable ? `needs ${spec.binary}` : "ready"}</span>}
