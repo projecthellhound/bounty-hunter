@@ -35,6 +35,12 @@
 *::-webkit-scrollbar-thumb:hover {
   background: #3a3a3a;
 }
+/* the chat log's scrollbar auto-hides — it was reading as a prominent,
+   almost-draggable bar sitting mid-window next to the side panel */
+.log::-webkit-scrollbar { width: 10px; }
+.log::-webkit-scrollbar-thumb { background: transparent; border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
+.log:hover::-webkit-scrollbar-thumb { background: #2e2e2e; background-clip: padding-box; }
+.log:hover::-webkit-scrollbar-thumb:hover { background: #3f3f3f; background-clip: padding-box; }
 
 .app {
   display: grid;
@@ -2583,7 +2589,9 @@
 .tools-grid { display: flex; flex-direction: column; gap: 12px; }
 .trun-card { border: 1px solid var(--border); border-radius: 10px; background: var(--panel); overflow: hidden; }
 .trun-card.open { border-color: #3a3a3a; }
-.tc-head { display: flex; align-items: center; gap: 10px; padding: 15px 18px 7px; cursor: pointer; }
+.tc-top { cursor: pointer; }
+.tc-top:hover .tc-name { color: #ff8a5c; }
+.tc-head { display: flex; align-items: center; gap: 10px; padding: 15px 18px 7px; }
 .tc-name { font-size: 15px; font-weight: 600; color: var(--text); font-family: var(--font-mono, ui-monospace, monospace); }
 .tc-caret { margin-left: auto; color: var(--faint); font-size: 12px; }
 .tc-desc { padding: 0 18px 15px; font-size: 13px; color: var(--muted); line-height: 1.6; }
