@@ -670,11 +670,18 @@ export default function App() {
     setBusy(true);
     setUserScrolled(false);
   }, [pushEntry]);
+  // Messages typed while a turn is running are queued and auto-sent, in order,
+  // as each turn finishes — so you never have to wait to line up follow-ups.
+  const [queued, setQueued] = useState<string[]>([]);
   const send = useCallback(() => {
-    if (!input.trim()) return;
-    sendText(input);
+    const text = input.trim();
+    if (!text) return;
+    if (busy) setQueued((q) => [...q, text]); else sendText(text);
     setInput("");
-  }, [input, sendText]);
+  }, [input, busy, sendText]);
+  useEffect(() => {
+    if (!busy && queued.length) { const next = queued[0]; setQueued((q) => q.slice(1)); sendText(next); }
+  }, [busy, queued, sendText]);
 
   // Stop the in-flight turn (agent bails at the next tool boundary).
   const stopTurn = useCallback(() => {
@@ -1732,17 +1739,33 @@ export default function App() {
               }}
               rows={1}
             />
-            {busy ? (
-              <button className="send stop" onClick={stopTurn} title="Stop generating">
-                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>
-                Stop
-              </button>
-            ) : (
-              <button className="send" onClick={send} disabled={!connected || !input.trim()}>
-                Send
-              </button>
-            )}
+            <div className="send-group">
+              {busy && input.trim() && (
+                <button className="send arrow" onClick={send} title="Queue this message">
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" d="M12 19V5M5 12l7-7 7 7"/></svg>
+                </button>
+              )}
+              {busy ? (
+                <button className="send stop" onClick={stopTurn} title="Stop generating">
+                  <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>
+                </button>
+              ) : (
+                <button className="send arrow" onClick={send} disabled={!connected || !input.trim()} title="Send (Enter)">
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" d="M12 19V5M5 12l7-7 7 7"/></svg>
+                </button>
+              )}
+            </div>
           </div>
+          {queued.length > 0 && (
+            <div className="queued-row">
+              {queued.map((qm, i) => (
+                <span className="queued-chip" key={i} title={qm}>
+                  <span className="queued-txt">{qm.length > 46 ? qm.slice(0, 46) + "…" : qm}</span>
+                  <button className="queued-x" title="Remove from queue" onClick={() => setQueued((q) => q.filter((_, j) => j !== i))}>✕</button>
+                </span>
+              ))}
+            </div>
+          )}
           {/* active-model switcher — pick the model inline instead of in Settings */}
           <div className="composer-foot">
             <div className="model-switch">
@@ -1872,7 +1895,7 @@ export default function App() {
         return (
           <div className="modal-backdrop" onClick={() => setInvestigate(null)}>
             <div className="modal invest-modal" onClick={(e) => e.stopPropagation()}>
-              <div className="modal-head"><span>Investigate with AI</span><button onClick={() => setInvestigate(null)}>✕</button></div>
+              <div className="modal-head"><span>Ask Beast</span><button onClick={() => setInvestigate(null)}>✕</button></div>
               <div className="modal-body">
                 <p className="invest-p">
                   <code>{investigate.target}</code>{investigate.programLabel ? <> is in the <strong>{investigate.programLabel}</strong> program.</> : <> already has chats.</>} Where should the investigation go?
@@ -2615,8 +2638,8 @@ function ToolCard({ spec, target, runTool, stopTool, onInvestigate, toolRuns }: 
               {busy && <div className="tc-line k-status">running…</div>}
               {run.done && run.result != null && (
                 <button className="tc-invest" onClick={() => onInvestigate(spec.name, target, run.result)}>
-                  <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4-4" /></svg>
-                  Investigate with AI
+                  <img src={logo} alt="" width="14" height="14" style={{ borderRadius: "3px" }} />
+                  Ask Beast
                 </button>
               )}
             </div>

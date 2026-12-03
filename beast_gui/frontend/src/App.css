@@ -1073,8 +1073,8 @@
 .ue-btn.ghost:hover { color: var(--text, #e6e8eb); }
 
 /* Stop button (replaces Send mid-turn) */
-.send.stop { background: #3a2020; color: #ff8f8f; display: inline-flex; align-items: center; gap: 6px; }
-.send.stop:hover { background: #4a2626; }
+.send.stop { background: var(--red, #e5484d); color: #1a0a0a; }
+.send.stop:hover { background: #ff5c5c; opacity: 1; }
 
 /* Jump-to-latest floating button */
 .scroll-bottom {
@@ -1517,6 +1517,19 @@
   opacity: 0.35;
   cursor: default;
 }
+/* icon-only send/stop buttons (arrow = enter/send, red box = stop) */
+.send-group { display: flex; align-items: flex-end; gap: 8px; flex: none; }
+.send.arrow, .send.stop {
+  width: 40px; height: 40px; padding: 0; border-radius: 10px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.send.arrow { background: var(--white-btn); color: #0a0a0a; }
+.queued-row { display: flex; flex-wrap: wrap; gap: 6px; max-width: 900px; width: 100%; margin: 6px auto 0; padding: 0 24px; box-sizing: border-box; }
+.queued-chip { display: inline-flex; align-items: center; gap: 7px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 16px; padding: 4px 6px 4px 11px; font-size: 11.5px; color: var(--text-dim); }
+.queued-chip::before { content: "queued"; font-size: 9px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--faint); margin-right: 2px; }
+.queued-txt { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queued-x { background: none; border: none; color: var(--faint); cursor: pointer; font-size: 11px; padding: 0 2px; }
+.queued-x:hover { color: var(--red, #e5484d); }
 
 /* ── Right Rail (Actions & Findings) ───────────────────────────── */
 .action-list {
