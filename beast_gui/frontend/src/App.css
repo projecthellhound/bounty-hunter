@@ -719,11 +719,11 @@
   flex: 1;
   min-height: 0;
   overflow-y: scroll;
-  padding: 24px;
+  padding: 24px 32px;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: 900px;
+  max-width: var(--chat-w, none);
   width: 100%;
   margin: 0 auto;
 }
@@ -906,6 +906,9 @@
   font-size: 13.5px;
   line-height: 1.65;
   word-break: break-word;
+  /* chat fills the column now; keep prose itself at a readable line length
+     (left-aligned) so wide columns don't produce 200-char lines */
+  max-width: 62rem;
 }
 .assistant-body.md p {
   margin: 0 0 10px;
@@ -1360,16 +1363,16 @@
 .composer {
   display: flex;
   gap: 10px;
-  padding: 14px 24px 10px;
+  padding: 14px 32px 10px;
   border-top: 1px solid var(--border-soft);
   background: var(--bg);
-  max-width: 900px;
+  max-width: var(--chat-w, none);
   width: 100%;
   margin: 0 auto;
   align-items: flex-end;
 }
 /* ── active-model switcher (composer footer, Claude-desktop style) ─────── */
-.composer-foot { max-width: 900px; width: 100%; margin: 0 auto; padding: 0 24px 12px; background: var(--bg); }
+.composer-foot { max-width: var(--chat-w, none); width: 100%; margin: 0 auto; padding: 0 32px 12px; background: var(--bg); }
 .model-switch { position: relative; display: inline-block; }
 .model-pill {
   display: inline-flex; align-items: center; gap: 7px;
@@ -1447,7 +1450,7 @@
   left: 50%;
   transform: translateX(-50%);
   width: 100%;
-  max-width: 900px;
+  max-width: var(--chat-w, none);
   margin-bottom: 4px;
   background: var(--panel);
   border: 1px solid var(--border);
@@ -1543,7 +1546,7 @@
   display: inline-flex; align-items: center; justify-content: center;
 }
 .send.arrow { background: var(--white-btn); color: #0a0a0a; }
-.queued-row { display: flex; flex-wrap: wrap; gap: 6px; max-width: 900px; width: 100%; margin: 6px auto 0; padding: 0 24px; box-sizing: border-box; }
+.queued-row { display: flex; flex-wrap: wrap; gap: 6px; max-width: var(--chat-w, none); width: 100%; margin: 6px auto 0; padding: 0 32px; box-sizing: border-box; }
 .queued-chip { display: inline-flex; align-items: center; gap: 7px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 16px; padding: 4px 6px 4px 11px; font-size: 11.5px; color: var(--text-dim); }
 .queued-chip::before { content: "queued"; font-size: 9px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--faint); margin-right: 2px; }
 .queued-txt { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2154,10 +2157,10 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  max-width: 900px;
+  max-width: var(--chat-w, none);
   width: 100%;
   margin: 0 auto;
-  padding: 10px 24px 0;
+  padding: 10px 32px 0;
 }
 .quick-action {
   background: var(--panel-2);
