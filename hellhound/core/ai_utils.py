@@ -1493,6 +1493,15 @@ def call_nvidia(prompt: str, api_key: str, model: str = "meta/llama-3.1-70b-inst
         cfg = load_config()
         resolved_max_tokens = max_tokens or _toolcall_token_floor(
             cfg.get("max_response_tokens", 8192), tools, tool_choice)
+        # Reasoning models (nemotron, deepseek-r1, o1-style) burn a chunk of the
+        # budget on an internal reasoning trace before the visible answer, so a
+        # tight ~8k cap can truncate a long write-up. Floor them higher. (This is
+        # truncation-prevention; max_tokens is a cap not a target, so short
+        # replies still finish early. It is NOT the fix for the empty-"blank"
+        # response — that's the tools+tool_choice="none" quirk, handled in
+        # agent.py's _ask_synthesizer.)
+        if any(k in model.lower() for k in ("nemotron", "deepseek-r1", "reasoning", "qwq", "thinking")):
+            resolved_max_tokens = max(resolved_max_tokens, 16384)
 
         payload = {
             "model": model,

@@ -16147,6 +16147,25 @@ INSTRUCTIONS:
                 tools=_synth_tools,
                 tool_choice="none",
             )
+            # CONFIRMED nemotron/NIM quirk (2026-12-04): passing a tools array
+            # WITH tool_choice="none" makes the model return EMPTY content for a
+            # whole class of prompts (self-reflective/meta ones deterministically)
+            # — finish_reason=stop, no tool_call, no text. That was the frequent
+            # "Hit a blank response twice" blank. The synth is forbidden from
+            # calling a tool here anyway, so if it came back empty, immediately
+            # re-ask WITHOUT any tools (where the model answers fine — verified).
+            # _clean_synthesizer_output remains the backstop for any raw-JSON echo.
+            if _is_provider_failure(answer) and not (cancel_check and cancel_check()):
+                answer, tok = ask_neural_core(
+                    prompt=prompt,
+                    system_prompt=synthesizer_system_prompt,
+                    role="synthesizer",
+                    thinking=False,
+                    history=hist,
+                    on_token=on_token,
+                    return_usage=True,
+                    cancel_check=cancel_check,
+                )
             if _is_provider_failure(answer) and cancel_check and cancel_check():
                 # A cancelled call (Ctrl+C) looks exactly like a provider
                 # failure to _is_provider_failure (empty/None completion) --
