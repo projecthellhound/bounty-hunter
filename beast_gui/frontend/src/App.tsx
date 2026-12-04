@@ -1629,14 +1629,33 @@ export default function App() {
           )}
 
           {(() => {
+            // Collapse consecutive identical non-user entries into one row with a
+            // "xN" badge — e.g. an auto-continue loop that emits the same
+            // "cut off mid-JSON" / error message turn after turn should read as a
+            // single line, not a wall of duplicates. User messages never collapse.
+            const sig = (x: Entry) => {
+              const a = x as any;
+              if (x.kind === "tool" || x.kind === "user") return null;
+              const t = (a.text || "").trim();
+              if (!t || a.streaming) return null;
+              return `${x.kind} ${a.logKind || ""} ${t}`;
+            };
+            const rows: { e: Entry; key: number; repeat: number }[] = [];
+            for (let i = 0; i < entries.length; i++) {
+              const e = entries[i];
+              const prev = rows.length ? rows[rows.length - 1] : null;
+              const s = sig(e);
+              if (prev && s !== null && s === sig(prev.e)) { prev.repeat++; }
+              else { rows.push({ e, key: i, repeat: 1 }); }
+            }
             let lastAssistantIdx = -1;
-            for (let j = entries.length - 1; j >= 0; j--) { if (entries[j].kind === "assistant") { lastAssistantIdx = j; break; } }
+            for (let j = rows.length - 1; j >= 0; j--) { if (rows[j].e.kind === "assistant") { lastAssistantIdx = j; break; } }
             let uCount = -1;
-            return entries.map((e, i) => {
+            return rows.map((row, i) => {
               let userIndex = -1;
-              if (e.kind === "user") { uCount++; userIndex = uCount; }
+              if (row.e.kind === "user") { uCount++; userIndex = uCount; }
               return (
-                <EntryRow key={i} entry={e}
+                <EntryRow key={row.key} entry={row.e} repeat={row.repeat}
                   isLastAssistant={i === lastAssistantIdx && !busy}
                   userIndex={userIndex}
                   onRegenerate={regenerate}
@@ -1985,13 +2004,17 @@ export default function App() {
 }
 
 /** Component to render any Entry row (User prompt, Assistant reply, Tool Card, or Status) */
-function EntryRow({ entry, isLastAssistant, userIndex, onRegenerate, onEdit }: {
+function EntryRow({ entry, isLastAssistant, userIndex, repeat, onRegenerate, onEdit }: {
   entry: Entry;
   isLastAssistant?: boolean;
   userIndex?: number;
+  repeat?: number;
   onRegenerate?: () => void;
   onEdit?: (userIndex: number, text: string) => void;
 }) {
+  const repeatBadge = (repeat ?? 1) > 1
+    ? <span className="repeat-badge" title={`This message repeated ${repeat} times`}>×{repeat}</span>
+    : null;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
 
@@ -2040,6 +2063,7 @@ function EntryRow({ entry, isLastAssistant, userIndex, onRegenerate, onEdit }: {
         <div className="assistant-content">
           <div className="assistant-header">
             <span className="assistant-name">BEAST</span>
+            {repeatBadge}
           </div>
           <div className="assistant-body md" onClick={handleCodeClick} dangerouslySetInnerHTML={renderMd(entry.text)} />
           {entry.streaming && <span className="stream-caret" />}
@@ -2091,12 +2115,12 @@ function EntryRow({ entry, isLastAssistant, userIndex, onRegenerate, onEdit }: {
 
   // Generic log line (finding, error, section)
   if (entry.logKind === "finding") {
-    return <div className="line finding">{entry.text}</div>;
+    return <div className="line finding">{entry.text}{repeatBadge}</div>;
   }
   if (entry.logKind === "section") {
-    return <div className="line section">{entry.text}</div>;
+    return <div className="line section">{entry.text}{repeatBadge}</div>;
   }
-  return <div className={`line ${entry.logKind}`}>{entry.text}</div>;
+  return <div className={`line ${entry.logKind}`}>{entry.text}{repeatBadge}</div>;
 }
 
 function TargetRow({ name, label, nested, active, onSelect, onDelete }: {
