@@ -1557,17 +1557,26 @@ def call_nvidia(prompt: str, api_key: str, model: str = "meta/llama-3.1-70b-inst
                 result = _parse_native_tool_calls(msg["tool_calls"])
                 if result is not None:
                     return (result, usage_tokens) if return_usage else result
-            # No native tool_calls. A reasoning model (Nemotron) sometimes writes
-            # the call as text JSON behind a reasoning preamble and hits the
-            # length cap mid-object — the tool never fires and every retry
-            # re-truncates identically (the self_audit dead-end). When the reply
-            # was length-truncated AND a partial tool-call is sitting in the
-            # text, retry ONCE with a bigger budget and tool_choice="required"
-            # so the model must return a STRUCTURED call (no prose to truncate).
+            # No native tool_calls. Nemotron (prompted-JSON mode) often writes the
+            # call(s) as TEXT JSON and the object gets cut off — but NOT (as first
+            # assumed) only at the length cap. In practice it almost always stops
+            # mid-object with finish_reason="stop" after only a few hundred tokens
+            # (confirmed via NIM probe: `{"tool":"dig",...}},{"tool":"dig","args":{"`
+            # <- truncated, finish=stop, 164 toks). The old retry gated on
+            # finish=="length" so it NEVER fired for the real failure mode, and the
+            # agent surfaced "cut off mid-JSON, nothing ran" over and over. Detect a
+            # TRUNCATED text tool-call (looks like one AND its braces don't balance,
+            # i.e. an unterminated trailing object) OR a length-capped one, and
+            # retry ONCE with tool_choice="required" so the model must return a
+            # STRUCTURED native call that can't truncate into invalid text. (A
+            # COMPLETE text batch has balanced braces -> not retried -> the agent
+            # parses it as before.)
             content = msg.get("content", "") or ""
-            if (choice.get("finish_reason") == "length"
-                    and tool_choice == "auto"
-                    and _looks_like_partial_tool_call(content)):
+            _tc_truncated = _looks_like_partial_tool_call(content) and (
+                choice.get("finish_reason") == "length"
+                or content.count("{") > content.count("}")
+            )
+            if _tc_truncated and tool_choice == "auto":
                 payload["max_tokens"] = max(resolved_max_tokens * 2, 16384)
                 payload["tool_choice"] = "required"
                 r2, _ = _post_with_retry(url, headers, payload, timeout, stream=False)
