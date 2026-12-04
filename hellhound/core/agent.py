@@ -16193,6 +16193,9 @@ INSTRUCTIONS:
                     _synth_backoff = min(_synth_backoff * 2, 15.0)
                     if cancel_check and cancel_check():
                         break
+                    # Retries run WITHOUT tools — the tools+tool_choice="none"
+                    # combo is exactly what triggers nemotron's empty-content
+                    # quirk, so re-sending it here would just reproduce the blank.
                     answer2, tok2 = ask_neural_core(
                         prompt=prompt,
                         system_prompt=synthesizer_system_prompt,
@@ -16202,8 +16205,6 @@ INSTRUCTIONS:
                         on_token=on_token,
                         return_usage=True,
                         cancel_check=cancel_check,
-                        tools=_synth_tools,
-                        tool_choice="none",
                     )
                     if not _is_provider_failure(answer2) and not _is_degenerate_text(answer2):
                         answer, tok = answer2, (tok2 if tok2 is not None else tok)
