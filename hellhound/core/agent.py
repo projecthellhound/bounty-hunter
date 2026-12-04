@@ -1222,6 +1222,28 @@ def _vendor_excluded_tool_names(vendor_lock: Optional[str]) -> set:
     return {name for name in TOOL_REGISTRY if _tool_belongs_to_vendor(name, other)}
 
 
+def _short_provider_error(err: Any) -> str:
+    """Boil a raw provider error ('Error: 410 ... The model X has reached its
+    end of life ...') down to one researcher-readable clause, so a retired
+    model / bad key / rate limit is self-explanatory instead of a vague blank.
+    Returns '' for anything that isn't an obvious error string."""
+    s = str(err or "").strip()
+    if not s or not s.lower().startswith("error"):
+        return ""
+    s = s[:400]
+    low = s.lower()
+    if "410" in s or "end of life" in low or "has been deprecated" in low or "gone" in low:
+        return "that model has been retired by the provider (410) — pick a different one in the model switcher"
+    if "404" in s or "not found" in low:
+        return "that model id wasn't found at the provider (404) — pick a different one in the model switcher"
+    if "401" in s or "403" in s or "unauthor" in low or "forbidden" in low:
+        return "the provider rejected the API key (401/403) — check the key in Settings"
+    if "429" in s or "rate limit" in low or "quota" in low:
+        return "the provider is rate-limiting / out of quota (429) — wait a moment or switch models"
+    # generic: strip a leading 'Error:' and cap
+    return s.split("Error:", 1)[-1].strip()[:160] or ""
+
+
 def _summarize_tool_calls(names: Optional[List[str]]) -> str:
     """Render a list of executed tool names as a compact, honest summary
     instead of repeating a name once per call.
@@ -13945,6 +13967,9 @@ If there is nothing worth generalizing, return an empty array: []"""
         """
         Main autonomous reasoning and conversational loop.
         """
+        # Cleared each turn; set by the synth retry loop when the provider errors
+        # (retired model, bad key, rate limit) so the blank fallback can say WHY.
+        self._last_provider_error = ""
         # Deterministic handle-set: an explicit "set my handle to X" / "call me
         # X" message saves the researcher handle directly and confirms, without
         # a model round-trip. The casual-turn path sometimes blanks on these
@@ -16166,7 +16191,12 @@ INSTRUCTIONS:
                         break
                 else:
                     # Every attempt failed — don't leak the raw provider error
-                    # string into the transcript as if it were a real answer.
+                    # string into the transcript as if it were a real answer, but
+                    # DO keep a cleaned version so the fallback can say WHY (e.g.
+                    # a retired model → 410) instead of a vague "blank response".
+                    _err = _short_provider_error(answer2 if _is_provider_failure(answer2) else answer)
+                    if _err:
+                        self._last_provider_error = _err
                     answer, tok = None, tok
             return answer, tok
 
@@ -16345,6 +16375,10 @@ INSTRUCTIONS:
                 "generating the write-up just now. The raw tool output is still in this "
                 "session — ask me to summarize what was found, or try again."
             )
+        elif getattr(self, "_last_provider_error", ""):
+            # A real provider error (not just an empty generation) — tell the
+            # researcher exactly what broke instead of a vague "blank response".
+            final_response = f"I couldn't get a reply from the model — {self._last_provider_error}."
         else:
             final_response = ai_resp or "Hit a blank response twice in a row on my end — try that again?"
         final_response = _clean_synthesizer_output(final_response, tools_executed=tools_executed)
