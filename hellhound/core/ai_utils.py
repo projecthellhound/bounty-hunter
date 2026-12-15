@@ -25,8 +25,15 @@ from typing import Optional, Dict, Any, List, Tuple, Callable, Union
 
 logger = logging.getLogger("hellhound.ai_utils")
 
-# Path to persistent Hellhound configuration
-CONFIG_DIR = Path.home() / ".beast"
+# Path to persistent configuration + per-target state. Defaults to
+# ~/.beast-community so a Community install never shares state (config, API keys,
+# targets, findings) with any other "beast" on the same machine — e.g. a separate
+# Enterprise build. Override the whole location with the BEAST_HOME env var.
+CONFIG_DIR = (
+    Path(os.path.expanduser(os.environ["BEAST_HOME"]))
+    if os.environ.get("BEAST_HOME")
+    else Path.home() / ".beast-community"
+)
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
 # Default NVIDIA NIM model used when nothing else is configured. NVIDIA
@@ -124,7 +131,7 @@ class _StreamingThinkFilter:
             self.buf = ""
 
 def load_config() -> Dict[str, Any]:
-    """Loads persistent Hellhound configuration from ~/.beast/config.json."""
+    """Loads persistent Hellhound configuration from ~/.beast-community/config.json."""
     default_config: Dict[str, Any] = {
         "ai_provider": "ollama",
         "ai_model": "",
@@ -144,7 +151,7 @@ def load_config() -> Dict[str, Any]:
         # typical batch (4-6 tool calls) or a multi-finding synthesizer
         # write-up real headroom to finish in one response instead of
         # getting truncated and needing "continue". Still overridable via
-        # ~/.beast/config.json if a provider/budget needs it tighter.
+        # ~/.beast-community/config.json if a provider/budget needs it tighter.
         "max_response_tokens": 16384,
         # Whether tool calls may be parsed out of TEXT content (the regex/brace-
         # scan fallback) on top of native tool_calls. "auto" (default): off for a
@@ -224,7 +231,7 @@ def load_config() -> Dict[str, Any]:
         return default_config
 
 def save_config(config: Dict[str, Any]) -> bool:
-    """Saves persistent Hellhound configuration to ~/.beast/config.json."""
+    """Saves persistent Hellhound configuration to ~/.beast-community/config.json."""
     try:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:

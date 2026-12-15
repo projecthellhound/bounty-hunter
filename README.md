@@ -124,7 +124,7 @@ pip install waymore arjun
 
 > **New here?** Grab a free NVIDIA key at [build.nvidia.com](https://build.nvidia.com/) — no GPU, no
 > card — browse model IDs at [build.nvidia.com/models](https://build.nvidia.com/models). Keys live in
-> `~/.beast/config.json`; only you hold them.
+> `~/.beast-community/config.json`; only you hold them.
 
 ---
 

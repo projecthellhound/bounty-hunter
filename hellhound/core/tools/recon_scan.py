@@ -41,7 +41,7 @@ import requests
 from hellhound.core.tool_shared import _find_binary, _run_cmd_with_heartbeat, _bounded_request
 from hellhound.core.scope import is_in_scope, normalize_host
 from hellhound.core.tasks import Target, save_target
-from hellhound.core.ai_utils import load_config
+from hellhound.core.ai_utils import load_config, CONFIG_DIR
 from hellhound.core.http_utils import merge_global_context, normalize_headers, normalize_cookies
 from hellhound.core.toolcheck import ensure_tool, get_binary_path, is_available, pick_available, install_hint
 from hellhound.memory import update_from_subfinder, update_from_httpx, update_from_subzy
@@ -59,12 +59,12 @@ def _resolve_resolvers_path() -> str:
         str(Path.home() / "HACK-HUB" / "bug-hunting" / "Tools" / "resolvers.txt"),
         str(Path.home() / ".config" / "subfinder" / "resolvers.txt"),
         str(Path.home() / ".config" / "dnsx" / "resolvers.txt"),
-        str(Path.home() / ".beast" / "resolvers.txt")
+        str(CONFIG_DIR / "resolvers.txt")
     ]
     for c in candidates:
         if os.path.exists(c) and os.path.getsize(c) > 0:
             return c
-    default_res = Path.home() / ".beast" / "resolvers.txt"
+    default_res = CONFIG_DIR / "resolvers.txt"
     default_res.parent.mkdir(parents=True, exist_ok=True)
     if not default_res.exists() or default_res.stat().st_size == 0:
         default_res.write_text("1.1.1.1\n8.8.8.8\n9.9.9.9\n8.8.4.4\n1.0.0.1\n")

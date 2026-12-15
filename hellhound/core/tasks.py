@@ -17,7 +17,7 @@ hellhound/core/tasks.py
 
 Persistent per-target task management.
 Stores target context, scope rules, summaries, timestamps, notes, and findings
-in ~/.beast/targets/<target>/task.json.
+in ~/.beast-community/targets/<target>/task.json.
 """
 
 from dataclasses import dataclass, field
@@ -66,7 +66,8 @@ def redact_sensitive_dict_keys(d: Any) -> Any:
 
 
 def _get_targets_dir() -> str:
-    base = os.path.expanduser("~/.beast/targets")
+    from hellhound.core.ai_utils import CONFIG_DIR  # single source of truth for the state dir
+    base = str(CONFIG_DIR / "targets")
     os.makedirs(base, exist_ok=True)
     return base
 

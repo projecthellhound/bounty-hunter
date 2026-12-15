@@ -159,7 +159,7 @@ def _cmd_apikey(args, ctx, emit) -> Dict[str, Any]:
     cfg = load_config()
     cfg.setdefault("api_keys", {})[args[0]] = args[1]
     save_config(cfg)
-    return {"response": f"saved API key for {args[0]} (stored in ~/.beast/config.json)"}
+    return {"response": f"saved API key for {args[0]} (stored in ~/.beast-community/config.json)"}
 
 
 for _c in [
