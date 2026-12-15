@@ -988,7 +988,7 @@ def get_default_model(provider: str) -> str:
     elif provider == "gemini":
         return "gemini-2.0-flash"
     elif provider == "anthropic":
-        return "claude-3-5-sonnet-20240620"
+        return "claude-sonnet-5"
     elif provider == "openai":
         return "gpt-4o"
     return "auto"
@@ -2138,6 +2138,19 @@ def ask_gemini(api_key: str, model: str, system_prompt: str, user_message: str, 
         return (err, None) if return_usage else err
 
 
+def _ollama_error(status: int, model: str) -> str:
+    """A bare 'Ollama returned status 404' is the single most confusing thing a
+    new install can print: it names a provider the user never chose (it's the
+    default) and says nothing about the cloud key they probably just set. 404
+    specifically means the daemon answered but doesn't have the model."""
+    msg = f"Error: Ollama returned status {status}"
+    if status == 404:
+        msg += (f" — local Ollama has no model '{model}'. Either `ollama pull {model}`,"
+                " or switch to a cloud provider: `/apikey nvidia <key>` then `/model nvidia`"
+                " (check current routing with `/model`).")
+    return msg
+
+
 def call_ollama(prompt: str, model: str = None, system_prompt: str = None, timeout: int = 300, history: list = None, thinking: bool = False, max_tokens: int = None, on_token: Optional[Callable[[str], None]] = None, return_usage: bool = False, cancel_check: Optional[Callable[[], bool]] = None, tools: Optional[List[Dict[str, Any]]] = None) -> Union[Optional[str], Tuple[Optional[str], Optional[int]]]:
     """REST call to local Ollama API using chat endpoint. Supports native tool calling."""
     try:
@@ -2198,7 +2211,7 @@ def call_ollama(prompt: str, model: str = None, system_prompt: str = None, timeo
             payload["stream"] = False  # Non-streamed for simpler tool_calls parsing
             r = requests.post(url, json=payload, timeout=timeout)
             if r.status_code != 200:
-                err = f"Error: Ollama returned status {r.status_code}"
+                err = _ollama_error(r.status_code, model)
                 return (err, None) if return_usage else err
             data = r.json()
             eval_count = data.get("eval_count")
@@ -2215,7 +2228,7 @@ def call_ollama(prompt: str, model: str = None, system_prompt: str = None, timeo
         
         r = requests.post(url, json=payload, stream=True, timeout=timeout)
         if r.status_code != 200:
-            err = f"Error: Ollama returned status {r.status_code}"
+            err = _ollama_error(r.status_code, model)
             return (err, None) if return_usage else err
             
         full_response = []

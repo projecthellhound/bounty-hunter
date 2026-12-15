@@ -119,13 +119,38 @@ pip install waymore arjun
 
 | Provider | Cost | Setup |
 |---|---|---|
-| **NVIDIA NIM** — *recommended* | **Free** credits, no GPU | free key at **[build.nvidia.com](https://build.nvidia.com/)** → `/apikey nvidia <key>` → `/model nvidia nvidia/nemotron-3-ultra-550b-a55b` |
-| **Claude / Gemini / OpenAI** | Paid API | `/apikey openai <key>` → `/model openai gpt-4o` |
+| **NVIDIA NIM** — *free to start* | **Free** credits, no GPU | free key at **[build.nvidia.com](https://build.nvidia.com/)** → `/apikey nvidia <key>` |
+| **Claude** | Paid API | `/apikey anthropic <key>` *(optionally `/model anthropic <model>`)* |
+| **Gemini / OpenAI** | Paid API | `/apikey gemini <key>` · `/apikey openai <key>` |
 | **Ollama** | Free, offline | `ollama pull qwen2.5:32b` → `/model ollama qwen2.5:32b` *(32B+ for solid tool-calling)* |
 
 > **New here?** Grab a free NVIDIA key at [build.nvidia.com](https://build.nvidia.com/) — no GPU, no
 > card — browse model IDs at [build.nvidia.com/models](https://build.nvidia.com/models). Keys live in
 > `~/.beast-community/config.json`; only you hold them.
+
+On a fresh install `/apikey <provider> <key>` is enough on its own — **whichever key you store
+first becomes the active provider for both tiers**, whatever it is. NVIDIA is only the default
+suggestion because it's free to start; a Claude user just runs `/apikey anthropic <key>` and the
+whole pipeline routes to Claude. The `/model` step is only for pinning a *specific* model —
+`/model gpt-4o`, `/model claude-opus-4-20250514`, `/model nvidia/nemotron-3-ultra-550b-a55b`;
+the provider is inferred from the id, so you rarely need to name it.
+Run `/model` with no arguments any time to see what's routing **and every model you can reach**:
+
+```
+AI routing
+  orchestrator  nvidia / nvidia/nemotron-3-ultra-550b-a55b
+  synthesizer   nvidia / nvidia/nemotron-3-ultra-550b-a55b
+  keys stored   nvidia
+
+available models (pick any — one key unlocks every id a provider serves):
+  [OLLAMA   ] qwen2.5:32b
+  [NVIDIA   ] nvidia/nemotron-3-ultra-550b-a55b   ← orchestrator, synthesizer
+  [NVIDIA   ] nvidia/nemotron-3.5-lightning-30b-a3b
+```
+
+Beast runs two tiers — the **orchestrator** picks tools, the **synthesizer** writes the analysis.
+Point them at different providers with `/model orchestrator ollama qwen2.5:32b` (cheap local
+tool-calling) and `/model synthesizer nvidia <model>` (heavy reasoning) if you want.
 
 ---
 

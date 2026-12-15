@@ -25,7 +25,7 @@ import shlex
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
-from hellhound.core.ai_utils import load_config, save_config
+from hellhound.core.ai_utils import get_default_model, list_available_models, load_config, save_config
 from hellhound.core.emit import PlainEmit
 from hellhound.core.tasks import create_or_load_target, extract_raw_host, save_target, set_scope
 
@@ -141,25 +141,220 @@ def _cmd_export(args, ctx, emit) -> Dict[str, Any]:
     return {"response": f"wrote {fmt} → {os.path.abspath(path)}"}
 
 
+# ------------------------------------------------------------ LLM providers
+# The engine (ai_utils.ask_neural_core) resolves a provider PER ROLE and reads
+# the role key first:  cfg["<role>_provider"] or cfg["ai_provider"]. Anything
+# here that writes only the legacy `ai_provider` is a no-op at runtime, because
+# load_config() always materialises orchestrator_provider/synthesizer_provider.
+# That gap is what made `/apikey nvidia <key>` store a perfectly good key and
+# then die on "Ollama returned status 404" on the next message.
+_LLM_PROVIDERS = ("ollama", "nvidia", "openai", "anthropic", "gemini")
+_TIERS = ("orchestrator", "synthesizer")
+_TIER_ALIASES = {"orch": "orchestrator", "synth": "synthesizer"}
+_PROVIDER_ENV = {"nvidia": "NVIDIA_API_KEY", "openai": "OPENAI_API_KEY",
+                 "gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+
+
+def _mask_key(key: str) -> str:
+    return f"{key[:8]}…{key[-4:]}" if len(key) > 16 else f"{key[:4]}…"
+
+
+def _has_key(cfg: Dict[str, Any], provider: str) -> bool:
+    """True if `provider` can actually authenticate — stored key, env var, or
+    (for ollama) nothing needed."""
+    if provider == "ollama":
+        return True
+    keys = cfg.get("api_keys") if isinstance(cfg.get("api_keys"), dict) else {}
+    if keys.get(provider):
+        return True
+    if os.environ.get(_PROVIDER_ENV.get(provider, ""), ""):
+        return True
+    legacy = str(cfg.get("api_key") or "").strip()
+    return bool(legacy and legacy != "ollama" and cfg.get("ai_provider") == provider)
+
+
+def _is_fresh_config(cfg: Dict[str, Any]) -> bool:
+    """True while nothing provider-related has been chosen yet: no stored cloud
+    key and no real legacy api_key (the shipped default is the sentinel string
+    "ollama"). The tier *providers* are deliberately NOT consulted — the shipped
+    default is already mixed (orchestrator=ollama, synthesizer=nvidia), so there
+    is no all-local state to detect. On a fresh config the first cloud key stored
+    should be adopted as the active provider for BOTH tiers; otherwise the
+    orchestrator stays on the default local Ollama, which a fresh user has no
+    daemon for, and the next message dies on 'Ollama returned status 404' with
+    the new key never in play.
+
+    Call this BEFORE inserting the new key into api_keys — an empty api_keys is
+    the signal, and the caller mutates it."""
+    keys = cfg.get("api_keys") if isinstance(cfg.get("api_keys"), dict) else {}
+    if keys:
+        return False
+    legacy = str(cfg.get("api_key") or "").strip().lower()
+    return legacy in ("", "ollama")
+
+
+def _apply_provider(cfg: Dict[str, Any], provider: str, model: Optional[str],
+                    tiers=_TIERS) -> str:
+    """Point `tiers` at provider/model, writing the per-role keys the engine
+    reads. Legacy ai_provider/ai_model track only when BOTH tiers move, so a
+    single-tier switch can't silently drag the other one with it."""
+    resolved = model or get_default_model(provider)
+    for tier in tiers:
+        cfg[f"{tier}_provider"] = provider
+        cfg[f"{tier}_model"] = resolved
+    if set(tiers) == set(_TIERS):
+        cfg["ai_provider"] = provider
+        cfg["ai_model"] = resolved
+    return resolved
+
+
+def _provider_for_model(model: str, cfg: Dict[str, Any]) -> Optional[str]:
+    """Infer the provider for a BARE model id — purely from the id — so
+    `/model claude-sonnet-...` or `/model gpt-4o` needs no provider word (enterprise
+    parity). Returns None when it can't be determined and the caller should ask for
+    an explicit provider. Enterprise resolved the same prefixes; the only thing
+    stripped is the interactive stdin fallback, which doesn't fit a non-interactive
+    slash command."""
+    m = model.strip()
+    low = m.lower()
+    if "/" in m and any(k in low for k in ("llama", "mistral", "deepseek", "nemotron", "nvidia")):
+        return "nvidia"
+    if low.startswith(("gpt-", "o1-", "o3-")):
+        return "openai"
+    if low.startswith("claude-"):
+        return "anthropic"
+    if low.startswith("gemini-"):
+        return "gemini"
+    try:  # last resort: a model id that's actually installed locally in Ollama
+        if any(x.get("provider") == "ollama" and x.get("name") == m
+               for x in list_available_models()):
+            return "ollama"
+    except Exception:
+        pass
+    return None
+
+
+def _catalog_lines(cfg: Dict[str, Any]) -> List[str]:
+    """Every model the engine can reach right now — installed Ollama tags plus the
+    cloud models whose provider has a key — tagged with which tier currently uses
+    it. This is the 'see and pick any model for any provider' list; it is a display
+    aid, not a whitelist (any NIM/cloud id the provider serves still works)."""
+    tier_now = {t: (str(cfg.get(f"{t}_provider") or cfg.get("ai_provider") or "ollama").lower(),
+                    cfg.get(f"{t}_model") or cfg.get("ai_model") or "")
+                for t in _TIERS}
+    out = []
+    try:
+        models = list_available_models()
+    except Exception:
+        models = []
+    for m in models:
+        prov, name = m.get("provider", ""), m.get("name", "")
+        used = [t for t, (p, mod) in tier_now.items() if p == prov and (mod == name or not mod)]
+        tag = f"   ← {', '.join(used)}" if used else ""
+        out.append(f"  [{prov.upper():<9}] {name}{tag}")
+    return out
+
+
+def _model_summary(cfg: Dict[str, Any]) -> str:
+    lines = []
+    for tier in _TIERS:
+        prov = str(cfg.get(f"{tier}_provider") or cfg.get("ai_provider") or "ollama")
+        mod = cfg.get(f"{tier}_model") or cfg.get("ai_model") or "(default)"
+        flag = "" if _has_key(cfg, prov.lower()) else "   ← no API key set"
+        lines.append(f"  {tier:<13} {prov} / {mod}{flag}")
+    keys = cfg.get("api_keys") if isinstance(cfg.get("api_keys"), dict) else {}
+    stored = ", ".join(sorted(keys)) if keys else "(none)"
+
+    catalog = _catalog_lines(cfg)
+    catalog_block = ("\n\navailable models (pick any — one key unlocks every id a provider serves):\n"
+                     + "\n".join(catalog)) if catalog else (
+        "\n\nno local Ollama models or cloud keys yet — add one with `/apikey <provider> <key>`")
+
+    return ("AI routing\n" + "\n".join(lines) + f"\n  keys stored   {stored}"
+            + catalog_block
+            + "\n\nusage: /model <provider> [model]           — switch both tiers\n"
+            "       /model <orchestrator|synthesizer> <provider> [model]\n"
+            "       /model <model-id>                    — provider inferred from the id\n"
+            "       /model set-key <provider> <key>      — same as /apikey\n"
+            f"providers: {', '.join(_LLM_PROVIDERS)}")
+
+
 def _cmd_model(args, ctx, emit) -> Dict[str, Any]:
     cfg = load_config()
     if not args:
-        return {"response": f"provider: {cfg.get('ai_provider')}  model: {cfg.get('ai_model') or '(unset)'}\n"
-                            "usage: /model <provider> <model>  (providers: ollama, nvidia, openai, anthropic, gemini, …)"}
-    cfg["ai_provider"] = args[0]
-    if len(args) > 1:
-        cfg["ai_model"] = args[1]
+        return {"response": _model_summary(cfg)}
+
+    head = args[0].lower().strip()
+    if head in ("set-key", "setkey"):
+        return _cmd_apikey(args[1:], ctx, emit)
+
+    tiers, rest = _TIERS, args
+    tier = _TIER_ALIASES.get(head, head if head in _TIERS else None)
+    if tier:
+        tiers, rest = (tier,), args[1:]
+
+    if not rest:
+        return {"response": f"usage: /model {head} <provider> [model]\n"
+                            f"providers: {', '.join(_LLM_PROVIDERS)}"}
+
+    provider = rest[0].lower().strip()
+    if provider in _LLM_PROVIDERS:
+        model = rest[1] if len(rest) > 1 else None
+    else:
+        # Not a provider word — treat rest[0] as a bare model id and infer the
+        # provider from it:  /model gpt-4o, /model claude-..., /model nvidia/... .
+        detected = _provider_for_model(rest[0], cfg)
+        if not detected:
+            prefix = f"{tier} " if tier else ""
+            return {"response": f"'{rest[0]}' is not a known provider, and its provider "
+                                "couldn't be inferred from the id.\n"
+                                f"give the provider explicitly: /model {prefix}<provider> {rest[0]}\n"
+                                f"providers: {', '.join(_LLM_PROVIDERS)}"}
+        provider, model = detected, rest[0]
+
+    model = _apply_provider(cfg, provider, model, tiers)
     save_config(cfg)
-    return {"response": f"provider: {cfg['ai_provider']}  model: {cfg.get('ai_model') or '(unset)'}"}
+
+    scope = "orchestrator + synthesizer" if len(tiers) == 2 else tiers[0]
+    out = f"{scope} → {provider} / {model}"
+    if not _has_key(cfg, provider):
+        out += (f"\n[!] no {provider} API key stored yet — run "
+                f"`/apikey {provider} <key>` or export {_PROVIDER_ENV.get(provider, 'the key')}")
+    return {"response": out}
 
 
 def _cmd_apikey(args, ctx, emit) -> Dict[str, Any]:
     if len(args) < 2:
-        return {"response": "usage: /apikey <provider> <key>"}
+        cloud = ", ".join(p for p in _LLM_PROVIDERS if p != "ollama")
+        return {"response": f"usage: /apikey <provider> <key>  (providers: {cloud})"}
+
+    provider = args[0].lower().strip()
+    key = args[1]
+    if provider not in _LLM_PROVIDERS:
+        return {"response": f"unknown provider '{args[0]}' — use: {', '.join(_LLM_PROVIDERS)}"}
+
     cfg = load_config()
-    cfg.setdefault("api_keys", {})[args[0]] = args[1]
+    fresh = _is_fresh_config(cfg)  # check BEFORE we populate api_keys below
+    cfg.setdefault("api_keys", {})[provider] = key
+
+    # Storing the key used to be ALL this did. The orchestrator tier stayed on
+    # the default local Ollama, so the very next message hit :11434 and returned
+    # 404 with no hint that the key was never in play. On a fresh config, the
+    # first cloud key adopts the provider for both tiers — that's the only
+    # reading of `/apikey nvidia <key>` that matches what a new user expects.
+    adopted = ""
+    if provider != "ollama" and fresh:
+        model = _apply_provider(cfg, provider, None, _TIERS)
+        cfg["api_key"] = key
+        adopted = f"\nactive provider → {provider} / {model}  (both tiers)"
     save_config(cfg)
-    return {"response": f"saved API key for {args[0]} (stored in ~/.beast-community/config.json)"}
+
+    out = f"saved {provider} key {_mask_key(key)} → ~/.beast-community/config.json{adopted}"
+    if not adopted and provider != "ollama":
+        cur = str(cfg.get("orchestrator_provider") or cfg.get("ai_provider") or "ollama")
+        if cur.lower() != provider:
+            out += f"\nstill routing to {cur} — switch with `/model {provider}`"
+    return {"response": out}
 
 
 for _c in [
@@ -168,8 +363,8 @@ for _c in [
     Command("scope", [], "set scope rules (default: target + its subdomains)", "/scope <text>", "recon", _cmd_scope),
     Command("show", [], "show what recon has discovered so far", "/show", "recon", _cmd_show),
     Command("export", [], "write recon results to a file", "/export json|text [path]", "recon", _cmd_export),
-    Command("model", [], "show or set the LLM provider/model", "/model <provider> <model>", "config", _cmd_model),
-    Command("apikey", [], "store an LLM provider API key", "/apikey <provider> <key>", "config", _cmd_apikey),
+    Command("model", [], "show or set the LLM provider/model per tier", "/model [<tier>] <provider> [model]", "config", _cmd_model),
+    Command("apikey", ["set-key"], "store an LLM provider API key (and adopt it on first run)", "/apikey <provider> <key>", "config", _cmd_apikey),
 ]:
     register_command(_c)
 
