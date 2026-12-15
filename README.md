@@ -8,6 +8,7 @@
 
 <sub><b>asset discovery → probe → fingerprint → map</b> &nbsp;·&nbsp; then <b>writes you the payloads & scripts</b> to test what it found &nbsp;·&nbsp; driven by <b>your own LLM</b> &nbsp;·&nbsp; runs <b>free</b> on NVIDIA NIM or local Ollama</sub>
 
+[![CI](https://github.com/projecthellhound/bounty-hunter/actions/workflows/ci.yml/badge.svg)](https://github.com/projecthellhound/bounty-hunter/actions/workflows/ci.yml)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg?style=flat-square)](LICENSE)
 ![status](https://img.shields.io/badge/status-active%20·%20contributions%20welcome-brightgreen?style=flat-square)
 ![interface](https://img.shields.io/badge/interface-TUI-green?style=flat-square)
