@@ -153,7 +153,7 @@ class Agent:
 
     def execute_tool(self, name: str, args: Any, emit: Any) -> Dict[str, Any]:
         if not is_allowed(name):
-            return {"error": f"Tool '{name}' is not available in the Community edition (recon-only).",
+            return {"error": f"Tool '{name}' isn't part of this build yet — the open edition ships recon & attack-surface tools; this capability just hasn't been added here (contributions welcome — see CONTRIBUTING.md).",
                     "blocked": True}
         spec = RECON_TOOLS[name]
         if not isinstance(args, dict):

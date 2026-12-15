@@ -23,11 +23,11 @@ __version__ = "1.0.0+community"
 def main() -> None:
     args = sys.argv[1:]
     if args and args[0] in ("-V", "--version"):
-        print(f"beast (Community Edition) {__version__}")
+        print(f"beast {__version__}")
         return
     if args and args[0] in ("-h", "--help"):
         print(
-            "beast — Beast Community Edition (recon-only, TUI)\n\n"
+            "beast — AI bug-bounty recon console (TUI)\n\n"
             "Usage:\n"
             "  beast              Launch the interactive recon console\n"
             "  beast --version    Print version\n\n"

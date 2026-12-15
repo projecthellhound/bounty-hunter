@@ -136,10 +136,11 @@ def _run_cmd_with_heartbeat(cmd, timeout: int, emit: Any, label: str,
     child while nothing is reading it) and `live_parser` runs inline as
     each line arrives.
     """
-    # Community hard rule: no generic shell / arbitrary-command execution. Every
-    # recon tool passes a list argv; refuse a shell string or shell=True outright.
+    # Safety invariant (not an edition limit): no generic shell / arbitrary-command
+    # execution. A shell string could reach a host without passing the scope gate, so
+    # every tool must pass a list argv — refuse a shell string or shell=True outright.
     if shell or not isinstance(cmd, (list, tuple)):
-        raise ValueError("shell execution is disabled in the Community edition (recon-only)")
+        raise ValueError("generic shell / arbitrary-command execution is disabled — pass a list argv, not a shell string")
 
     start = time.monotonic()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, shell=False, env=env, bufsize=1)

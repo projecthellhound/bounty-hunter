@@ -670,7 +670,7 @@ class SlashCommandProvider(Provider):
 class HellhoundApp(App):
     """Full-screen interactive terminal for Hellhound."""
 
-    TITLE = "BEAST — Community Edition"
+    TITLE = "BEAST"
     COMMANDS = App.COMMANDS | {SlashCommandProvider}
     CSS = """
     Screen { background: #0b0d12; }
@@ -858,7 +858,7 @@ class HellhoundApp(App):
             target_line = f"[red]Target:[/red] {prog_str}  [dim]·[/dim] {scope_str}"
         who = (f"{model} ({provider})" if model else "—") + (f" · @{handle}" if handle else "")
         lines = [
-            "[bold red]Beast[/bold red] [bold white]Community Edition[/bold white] [dim]· recon & surface mapping[/dim]",
+            "[bold red]Beast[/bold red] [dim]· AI bug-bounty hunter[/dim]",
             f"[red]Model:[/red] [white]{_rich_escape(who)}[/white]",
             target_line,
             "[dim]Type[/dim] [bold red]/[/bold red] [dim]for commands · Ctrl+P palette · ↑↓ history · Ctrl+Y copy · Esc cancel · Ctrl+Q quit[/dim]",

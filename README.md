@@ -2,7 +2,7 @@
 
 <img src="Images/hellhound.gif" alt="Beast — Bounty Hunter" width="100%"/>
 
-# 🐾 Beast — Community Edition
+# Beast — Community Edition
 
 ### Your AI recon partner for bug-bounty hunting — maps the attack surface, then helps you hit it.
 
@@ -36,6 +36,33 @@ engagement.
 
 ---
 
+## Why not just use Claude Code — or any AI with a shell?
+
+Fair question — a general coding AI with shell access *will* run recon commands for you. The
+difference is everything that keeps you safe and effective on a real program:
+
+- **It won't touch anything out of scope — ever.** Point a generic shell-AI at a target and it does
+  whatever the prompt leads to, including firing a request at a host you aren't authorized to test.
+  On a bug-bounty program, one out-of-scope request can get you removed — or into legal trouble.
+  Beast checks **every** call against your scope *in code* and refuses before a packet leaves. A
+  shell is only safe if it's behind that gate; ungated, it's exactly the risk. That guarantee is the
+  whole reason Beast exists.
+- **It's a recon agent, not a command runner.** Beast already knows the toolchain (`subfinder`,
+  `httpx`, `naabu`, `katana`, `ffuf`, `gau`/`gf`, `waymore`…), drives it in the right order, feeds
+  each result into the next step, and keeps a live, scoped model of the attack surface — instead of
+  you prompting one command at a time.
+- **It won't hammer a live target.** A per-host rate limiter, circuit breaker, and dedup guard wrap
+  every call, so you don't get yourself rate-limited or flagged. A raw shell has none of that.
+- **It remembers the target.** Hosts, tech, open ports, parameters, secrets, and crawl trees persist
+  across the session and get reused — no re-pasting context every turn.
+- **It helps you attack, on your terms.** It writes the payloads, scripts, and PoCs for the leads it
+  found — for *you* to run in *your* authorized engagement — rather than firing exploits itself.
+
+Short version: a shell-AI does whatever you type. Beast is purpose-built so that "whatever you type"
+can never leave your authorized scope.
+
+---
+
 ## What it does
 
 - **Asset & subdomain discovery** — `subfinder`, `crt.sh`, permutation + DNS resolution, ASN expansion.
@@ -45,7 +72,7 @@ engagement.
 - **Content & parameter discovery** — directory/file enumeration (`ffuf`), hidden-param mining.
 - **Crawling & JS intel** — `katana`, `gf` pattern triage, JS endpoint/secret extraction.
 - **Passive OSINT** — Wayback / waymore / OTX / urlscan / VirusTotal, company intel, cloud assets, dorking.
-- **🧠 Offensive assistance** — generates payloads, scripts, and PoCs for *your* authorized testing.
+- **Offensive assistance** — generates payloads, scripts, and PoCs for *your* authorized testing.
 - **Any LLM** — Ollama (local/free), NVIDIA NIM (free credits), Claude, Gemini, OpenAI.
 - **Output** — rendered Markdown in the TUI, plus `/export` to text or JSON.
 
@@ -116,28 +143,32 @@ Type `/` for the palette. Commands: `/target`, `/scope`, `/show`, `/export json|
 
 ---
 
-## 🤝 Contributing — help grow Beast
+## Contributing — this is yours to grow
 
-**This edition is open and actively maintained — contributions are welcome and wanted.** The tool
-list isn't a cage: if it's recon or attack-surface mapping, it belongs here. Adding a tool is small
-— write an executor, register it in `dispatch.py` with a schema, and it's available to the agent.
-Ideas that fit: new discovery sources, smarter fingerprinting, better JS/secret extraction, richer
-payload/script generation, nicer TUI. See **[CONTRIBUTING.md](CONTRIBUTING.md)**.
+Beast is **open and community-driven.** Today it runs recon and assists with your testing — but it's
+built to grow into a full autonomous bug-bounty agent, and **that's up to the community.** New
+discovery sources, exploitation modules, vulnerability validation, reporting, a GUI — all of it is
+fair game, as long as every action against a target stays behind the **scope gate** and the work is
+**authorized**. Adding a tool is small (an executor + a line in `dispatch.py`).
 
-The only hard lines: never add a generic shell or a tool that *auto-attacks* a target, and never
-weaken the scope gate, rate limiter, or circuit breaker. Help the researcher — don't attack for them.
+The invariant never changes: no path touches a host without passing `is_in_scope`, and it's for
+**authorized testing only** — no unauthorized access, DoS, mass scanning, or credential stuffing.
 
-> ### 📌 Beast Community vs. Beast Enterprise
-> Beast started as a full, open-source autonomous bug-bounty agent (recon → exploit → verify →
-> report). It was later **acquired**, and the complete automated product is now **Beast Enterprise**.
-> This **Community Edition** is the part that stays free and open (AGPL-3.0): the recon &
-> attack-surface mapper, plus the offensive-assistance smarts. Fully automated exploitation,
-> vulnerability verification, findings & reports, the GUI, and team features live in Enterprise.
-> Community is community-driven — grow it.
+**Start here:** [CONTRIBUTING.md](CONTRIBUTING.md) (how to contribute) · [AGENTS.md](AGENTS.md)
+(hand this to Claude Code or any AI to pick up the work).
+
+> ### Beast Community vs. Beast Enterprise
+> Beast began as a full, open-source autonomous bug-bounty agent (recon → exploit → verify →
+> report). That complete, fully-automated version is now **Beast Enterprise**, and it's **private
+> — it has been licensed to a company to launch as a commercial product**, so it isn't the code
+> shipped here. What stays free and open (AGPL-3.0) is this **Community Edition**: the recon &
+> attack-surface base. It ships focused on recon + testing assistance — but nothing stops the
+> community from growing it back toward a full agent. Enterprise is the done-for-you product;
+> Community is the one you build.
 
 ---
 
-## ⚖️ Authorized use only
+## Authorized use only
 
 Beast is for testing systems **you own or are explicitly authorized to test** (an active bug-bounty
 scope, a written pentest authorization, your own lab). The scope gate keeps what Beast *runs* in
