@@ -52,7 +52,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.content import Content
 from textual.message import Message
 from textual.screen import ModalScreen
-from textual.widgets import Collapsible, Footer, Markdown, OptionList, Static, TextArea
+from textual.widgets import Button, Collapsible, Footer, Markdown, OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
 from hellhound.core.emit import PlainEmit
@@ -632,6 +632,189 @@ class FindingsScreen(ModalScreen):
         self.dismiss(None)
 
 
+_EFFORT_LEVELS = ("low", "medium", "high", "extra", "max")
+
+
+class SettingsScreen(ModalScreen):
+    """Ctrl+S: click-to-switch provider/model and reasoning effort — no typing.
+
+    Effort buttons grey out when the selected model has no real reasoning knob
+    (capabilities_for), so the control never pretends to do something the model
+    won't honour. Writes the same config the /model and effort settings use."""
+
+    BINDINGS = [
+        Binding("escape", "dismiss_screen", "Close", show=True),
+        Binding("q", "dismiss_screen", "Close", show=False),
+    ]
+    DEFAULT_CSS = """
+    SettingsScreen { align: center middle; background: $background 60%; }
+    #settings-box { width: 82%; height: 82%; background: #0d0f16; border: round #3a1318; padding: 1 2; }
+    #settings-head { height: auto; padding: 0 0 1 0; color: #cdd2db; }
+    #effort-row { height: auto; padding: 0 0 1 0; }
+    #effort-row Button { margin: 0 1 0 0; min-width: 9; }
+    #effort-note { height: auto; color: #848b97; padding: 0 0 1 0; }
+    #model-list { height: 1fr; scrollbar-color: #5a1f27; border: round #22262f; }
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        from hellhound.core.ai_utils import load_config
+        self._cfg = load_config()
+
+    def _cur(self):
+        prov = str(self._cfg.get("orchestrator_provider") or self._cfg.get("ai_provider") or "ollama").lower()
+        model = self._cfg.get("orchestrator_model") or self._cfg.get("ai_model") or ""
+        effort = str(self._cfg.get("effort_level") or "medium").lower()
+        return prov, model, effort
+
+    def compose(self) -> ComposeResult:
+        from textual.containers import Horizontal as _H, Vertical as _V
+        prov, model, effort = self._cur()
+        with _V(id="settings-box"):
+            yield Static(Content.from_markup(
+                f"[bold red]⚙ Settings[/bold red]  [dim]·[/dim]  active: "
+                f"[white]{_rich_escape(prov)} / {_rich_escape(model or '(default)')}[/white]  "
+                f"[dim]· effort[/dim] [white]{_rich_escape(effort)}[/white]\n"
+                f"[dim]click a model or effort · Esc to close[/dim]"),
+                id="settings-head", markup=True)
+            with _H(id="effort-row"):
+                for lvl in _EFFORT_LEVELS:
+                    b = Button(lvl, id=f"eff-{lvl}",
+                               variant=("primary" if lvl == effort else "default"))
+                    yield b
+            yield Static("", id="effort-note", markup=True)
+            yield OptionList(id="model-list")
+
+    def on_mount(self) -> None:
+        self._populate_models()
+        self._sync_effort()
+
+    # -- models --
+    def _populate_models(self) -> None:
+        from hellhound.core.ai_utils import list_available_models
+        ol = self.query_one("#model-list", OptionList)
+        ol.clear_options()
+        prov, model, _ = self._cur()
+        try:
+            models = list_available_models()
+        except Exception:  # noqa: BLE001
+            models = []
+        if not models:
+            ol.add_option(Option("[dim]no models — add a key with /apikey, or run ollama[/dim]", id="__none__"))
+            return
+        for m in models:
+            p, name = str(m.get("provider", "")), str(m.get("name", ""))
+            cur = " [#55ff55]● active[/]" if (p.lower() == prov and name == model) else ""
+            ol.add_option(Option(Content.from_markup(f"[{p.upper()}] {_rich_escape(name)}{cur}"),
+                                 id=f"{p}|{name}"))
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        oid = event.option.id or ""
+        if "|" not in oid:
+            return
+        prov, name = oid.split("|", 1)
+        from hellhound.core.commands import _apply_provider
+        from hellhound.core.ai_utils import save_config
+        _apply_provider(self._cfg, prov.lower(), name)  # both tiers
+        save_config(self._cfg)
+        self._populate_models()
+        self._sync_effort()
+        self._refresh_head()
+
+    # -- effort --
+    def _reasoning_ok(self) -> bool:
+        from hellhound.core.agentic.capabilities import capabilities_for
+        prov, model, _ = self._cur()
+        return capabilities_for(prov, model).reasoning
+
+    def _sync_effort(self) -> None:
+        ok = self._reasoning_ok()
+        _, model, effort = self._cur()
+        for lvl in _EFFORT_LEVELS:
+            b = self.query_one(f"#eff-{lvl}", Button)
+            b.disabled = not ok
+            b.variant = "primary" if (ok and lvl == effort) else "default"
+        note = self.query_one("#effort-note", Static)
+        if ok:
+            note.update(Content.from_markup("[dim]reasoning effort → mapped to the model's real API knob[/dim]"))
+        else:
+            note.update(Content.from_markup(
+                f"[#848b97]{_rich_escape(model or 'this model')} has no reasoning-effort knob — effort disabled[/]"))
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        bid = event.button.id or ""
+        if not bid.startswith("eff-"):
+            return
+        lvl = bid[4:]
+        if lvl not in _EFFORT_LEVELS or not self._reasoning_ok():
+            return
+        from hellhound.core.ai_utils import save_config
+        self._cfg["effort_level"] = lvl
+        save_config(self._cfg)
+        self._sync_effort()
+        self._refresh_head()
+
+    def _refresh_head(self) -> None:
+        prov, model, effort = self._cur()
+        self.query_one("#settings-head", Static).update(Content.from_markup(
+            f"[bold red]⚙ Settings[/bold red]  [dim]·[/dim]  active: "
+            f"[white]{_rich_escape(prov)} / {_rich_escape(model or '(default)')}[/white]  "
+            f"[dim]· effort[/dim] [white]{_rich_escape(effort)}[/white]\n"
+            f"[dim]click a model or effort · Esc to close[/dim]"))
+
+    def action_dismiss_screen(self) -> None:
+        self.dismiss(None)
+
+
+class ApprovalScreen(ModalScreen):
+    """Shown when the agentic graph interrupts for an ACTIVE (target-hitting) tool.
+    The operator allows or denies; the LLM cannot self-approve. Dismiss value is
+    the string 'allow' or 'deny'."""
+
+    BINDINGS = [
+        Binding("a", "allow", "Allow", show=True),
+        Binding("d", "deny", "Deny", show=True),
+        Binding("escape", "deny", "Deny", show=False),
+    ]
+    DEFAULT_CSS = """
+    ApprovalScreen { align: center middle; background: $background 70%; }
+    #approval-box { width: 70%; max-width: 90; height: auto; background: #0d0f16; border: round #5a1f27; padding: 1 2; }
+    #approval-actions { height: auto; padding: 1 0 0 0; }
+    #approval-actions Button { margin: 0 2 0 0; min-width: 12; }
+    """
+
+    def __init__(self, req: dict) -> None:
+        super().__init__()
+        self._req = req or {}
+
+    def compose(self) -> ComposeResult:
+        from textual.containers import Horizontal as _H, Vertical as _V
+        tool = str(self._req.get("tool", "?"))
+        risk = str(self._req.get("risk", "medium"))
+        reason = str(self._req.get("reason", ""))
+        args = self._req.get("args") or {}
+        args_str = ", ".join(f"{k}={v!r}" for k, v in args.items()) or "(no args)"
+        rcol = {"high": "#ff5555", "medium": "#ff8800", "low": "#ffd166"}.get(risk, "#ff8800")
+        with _V(id="approval-box"):
+            yield Static(Content.from_markup(
+                f"[bold {rcol}]⚠ approval needed[/]  [dim]risk[/dim] [{rcol}]{_rich_escape(risk)}[/]\n\n"
+                f"[white]{_rich_escape(tool)}[/white]  [dim]{_rich_escape(args_str)}[/dim]\n"
+                f"[#9aa0ac]{_rich_escape(reason)}[/]\n"
+                f"[dim]A allow · D deny · Esc deny[/dim]"), markup=True)
+            with _H(id="approval-actions"):
+                yield Button("Allow", id="approval-allow", variant="success")
+                yield Button("Deny", id="approval-deny", variant="error")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss("allow" if event.button.id == "approval-allow" else "deny")
+
+    def action_allow(self) -> None:
+        self.dismiss("allow")
+
+    def action_deny(self) -> None:
+        self.dismiss("deny")
+
+
 # ── Command palette (Ctrl+P) ──────────────────────────────────────────────────
 
 class SlashCommandProvider(Provider):
@@ -702,6 +885,7 @@ class HellhoundApp(App):
         # prompt editor holds focus — Ctrl+Y must always copy the last result.
         Binding("ctrl+y", "copy_last", "Copy last result", show=False, priority=True),
         Binding("ctrl+b", "toggle_sidepanel", "Toggle live panel", show=False),
+        Binding("ctrl+s", "open_settings", "Settings", show=True),
         # Classic clear-screen. priority so it wins over the TextArea even while the
         # prompt editor holds focus (it always does). `clear` / `/clear` typed at
         # the prompt do the same thing (see on_prompt_area_submitted).
@@ -1361,6 +1545,20 @@ class HellhoundApp(App):
             pass
         self.push_screen(FindingsScreen(findings, tname))
 
+    def action_open_settings(self) -> None:
+        """Ctrl+S: clickable model + reasoning-effort switcher (no typing)."""
+        self.push_screen(SettingsScreen())
+
+    def _approval_resolver(self, req: dict) -> str:
+        """Called from the agent worker thread when the graph interrupts for an
+        active tool. Shows the approval modal on the UI thread and blocks this
+        worker thread until the operator answers. Fails closed (deny) on error."""
+        try:
+            decision = self.call_from_thread(self.push_screen_wait, ApprovalScreen(req))
+            return decision if decision in ("allow", "deny") else "deny"
+        except Exception:
+            return "deny"
+
     def _reenable_input(self) -> None:
         try:
             self.query_one("#working", WorkingIndicator).stop()
@@ -1434,6 +1632,7 @@ class HellhoundApp(App):
                         emit=emit,
                         on_token=on_token,
                         cancel_check=self._cancel_event.is_set,
+                        on_approval=self._approval_resolver,
                     )
                     if session_ctx.get("target") and session_ctx["target"] != "default":
                         try:
