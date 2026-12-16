@@ -54,6 +54,9 @@ def _script(seq):
     seq = list(seq); i = {"n": 0}
     def fake(*a, **k):
         i["n"] += 1
+        ot = k.get("on_token")  # emit a token so tests can prove streaming is threaded through
+        if ot:
+            ot("…")
         return seq[i["n"] - 1] if i["n"] - 1 < len(seq) else "Done."
     return fake
 
@@ -106,6 +109,24 @@ def t_scope_gate_through_graph():
     assert sv and "SCOPE" in sv[0]["error"], sv  # gate refuses out-of-scope even when the LLM asks
 
 
+def t_handle_message_delegates_when_flag_on():
+    """With agentic_graph=True, Agent.handle_message drives the graph: streaming through
+    on_token, history persisted, approval auto-denied with no resolver."""
+    from hellhound.core.ai_utils import load_config, save_config
+    _calls["crtsh_subdomains"] = 0
+    cfg = load_config(); cfg["agentic_graph"] = True; save_config(cfg)
+    ai.ask_neural_core = _script([{"tool": "crtsh_subdomains", "args": {"domain": "example.com"}},
+                                  "Enumerated a.example.com"])
+    toks: list = []
+    a = _agent()
+    out = a.handle_message("find subs", on_token=toks.append)
+    assert _calls["crtsh_subdomains"] == 1
+    assert "Enumerated" in out, out
+    assert toks, "on_token must fire through the graph's LLM node"
+    assert a.history, "history must persist after a graph-driven turn"
+    cfg = load_config(); cfg["agentic_graph"] = False; save_config(cfg)  # restore default
+
+
 if __name__ == "__main__":
     print(f"agentic graph test — Python {sys.version.split()[0]}  ({sys.executable})")
     _install_stubs()
@@ -113,6 +134,7 @@ if __name__ == "__main__":
     check("active tool needs approval, then allow runs it", t_active_requires_approval_then_allow)
     check("deny blocks the executor", t_active_deny_blocks)
     check("scope gate refuses out-of-scope through the graph", t_scope_gate_through_graph)
+    check("handle_message delegates to the graph when flag is on", t_handle_message_delegates_when_flag_on)
     print()
     if _failures:
         print(f"FAILED: {_failures} check(s) failed"); sys.exit(1)

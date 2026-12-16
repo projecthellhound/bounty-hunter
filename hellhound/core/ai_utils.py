@@ -172,6 +172,13 @@ def load_config() -> Dict[str, Any]:
         # a genuinely runaway loop, not the primary control.
         "max_agent_iterations": 60,
         "effort_level": "medium",
+        # When true, orchestration runs through the LangGraph agent graph
+        # (hellhound/core/agentic/graph.py): explicit plan->approve->execute state
+        # machine with checkpointing and interrupt-based human approval for active
+        # (target-hitting) tools. When false (default), the classic in-process loop
+        # in Agent.handle_message runs. Both drive the SAME scope-gated execute_tool;
+        # this only swaps the orchestrator, never the safety path.
+        "agentic_graph": False,
         "auto_install_missing_tools": False,
         # Default requests/sec cap applied to ffuf/feroxbuster fuzzing runs
         # (vhost_fuzz, content_discovery, fuzz_hunter). Neither tool caps
@@ -207,6 +214,8 @@ def load_config() -> Dict[str, Any]:
                 # Ensure defaults for newly introduced keys
                 if "auto_install_missing_tools" not in data:
                     data["auto_install_missing_tools"] = False
+                if "agentic_graph" not in data:
+                    data["agentic_graph"] = False
                 if "max_agent_iterations" not in data:
                     data["max_agent_iterations"] = default_config["max_agent_iterations"]
                 if "fuzz_rate_limit" not in data:

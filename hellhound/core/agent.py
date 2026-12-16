@@ -238,9 +238,33 @@ class Agent:
     def handle_message(self, user_text: str, session_context: Optional[Dict[str, Any]] = None,
                        emit: Any = None, on_token: Optional[Callable[[str], None]] = None,
                        cancel_check: Optional[Callable[[], bool]] = None,
-                       max_iterations: Optional[int] = None) -> str:
+                       max_iterations: Optional[int] = None,
+                       on_approval: Optional[Callable[[Dict[str, Any]], str]] = None) -> str:
         emit = emit or PlainEmit()
         cfg = load_config()
+
+        # Agentic path (opt-in): drive the LangGraph orchestration graph instead of the
+        # in-process loop below. Same gated execute_tool, same provider layer and
+        # streaming — only the orchestrator differs. Falls back to the classic loop if
+        # the flag is off or langgraph isn't importable.
+        if cfg.get("agentic_graph"):
+            try:
+                from hellhound.core.agentic.graph import ReconGraph
+            except Exception:  # noqa: BLE001 — langgraph missing / import error
+                ReconGraph = None  # type: ignore[assignment]
+            if ReconGraph is not None:
+                if getattr(self, "_graph", None) is None:
+                    self._graph = ReconGraph(self)
+                self._graph.max_iterations = max_iterations
+                final = self._graph.run(
+                    user_text, emit=emit, on_token=on_token, cancel_check=cancel_check,
+                    on_approval=on_approval, history=self.history,
+                )
+                self.history = self._graph.last_convo
+                self._last_turn_auto_continue = False
+                if session_context is not None:
+                    session_context["target"] = self.target.name
+                return final
         max_iter = max_iterations or int(cfg.get("max_agent_iterations", 40) or 40)
         native = self._build_native_tools()
         system = self._system_prompt()

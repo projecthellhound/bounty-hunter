@@ -56,15 +56,22 @@ class ReconGraph:
         self.agent = agent
         self.max_iterations = max_iterations
         self._graph = self._build().compile(checkpointer=InMemorySaver())
+        self._emit = None
+        self._on_token: Optional[Callable[[str], None]] = None
+        self._cancel_check: Optional[Callable[[], bool]] = None
+        self.last_convo: List[Dict[str, str]] = []
 
     # ---- nodes -----------------------------------------------------------------
     def _agent_turn(self, state: GraphState) -> Dict[str, Any]:
-        from hellhound.core.ai_utils import ask_neural_core, load_config
+        from hellhound.core.ai_utils import ask_neural_core
         convo = list(state.get("convo") or [])
+        if self._cancel_check and self._cancel_check():
+            return {"convo": convo, "calls": [], "final": state.get("final") or ""}
         pending = state.get("pending") or state.get("user_text") or ""
         resp = ask_neural_core(
             prompt=pending, system_prompt=self.agent._system_prompt(), history=convo,
             tools=self.agent._build_native_tools(), tool_choice="auto", role="orchestrator",
+            on_token=self._on_token, cancel_check=self._cancel_check,
         )
         convo.append({"role": "user", "content": pending})
         calls = self.agent._as_calls(resp) or []
@@ -98,13 +105,19 @@ class ReconGraph:
         decisions = state.get("decisions") or {}
         results = list(state.get("results") or [])
         round_results: List[Dict[str, Any]] = []
+        emit = self.agent_emit
         for call in state.get("calls") or []:
             tool, args = call.get("tool", ""), (call.get("args") or {})
             if tool not in passive and decisions.get(_sig(call)) == "deny":
                 tr = ToolResult(tool=tool, ok=False, blocked=True,
                                 error="operator denied approval", data={"blocked": True})
             else:
-                raw = self.agent.execute_tool(tool, args, self.agent_emit)
+                if hasattr(emit, "tool_start"):
+                    try:
+                        emit.tool_start(tool, args)
+                    except Exception:  # noqa: BLE001
+                        pass
+                raw = self.agent.execute_tool(tool, args, emit)
                 tr = ToolResult.from_raw(tool, raw)
             round_results.append(tr.model_dump())
             results.append(tr.model_dump())
@@ -119,6 +132,8 @@ class ReconGraph:
         return "approve"
 
     def _after_execute(self, state: GraphState) -> str:
+        if self._cancel_check and self._cancel_check():
+            return END
         cap = self.max_iterations
         if cap is None:
             from hellhound.core.ai_utils import load_config
@@ -142,17 +157,65 @@ class ReconGraph:
         from hellhound.core.emit import PlainEmit
         return getattr(self, "_emit", None) or PlainEmit()
 
-    def run(self, user_text: str, thread_id: str = "default", emit: Any = None) -> str:
-        """Drive the graph to completion for a single operator message. Returns final text.
-        If the graph pauses for approval and no resolver is wired yet (Phase 3 TUI),
-        pending approvals auto-deny so no un-approved active tool ever runs."""
-        self._emit = emit
-        cfg = {"configurable": {"thread_id": thread_id}}
-        state: Dict[str, Any] = {"user_text": user_text, "pending": user_text,
-                                 "convo": [], "iterations": 0, "results": []}
-        result = self._graph.invoke(state, cfg)
-        # Resolve any interrupts by auto-denying (safe default until the TUI resolver lands).
+    def run(self, user_text: str, thread_id: Optional[str] = None, emit: Any = None,
+            on_token: Optional[Callable[[str], None]] = None,
+            cancel_check: Optional[Callable[[], bool]] = None,
+            on_approval: Optional[Callable[[Dict[str, Any]], str]] = None,
+            history: Optional[List[Dict[str, str]]] = None) -> str:
+        """Drive the graph to completion for one operator message; return the final text.
+
+        on_token / cancel_check stream and cancel exactly as the classic loop does.
+        on_approval(approval_dict) -> "allow"/"deny" resolves each active-tool interrupt;
+        when it's None (or raises) the approval is DENIED, so no un-approved active tool
+        ever runs. `history` seeds cross-message memory and the updated transcript is left
+        on `self.last_convo` for the caller to persist."""
+        import uuid
         from langgraph.types import Command
+
+        self._emit = emit
+        self._on_token = on_token
+        self._cancel_check = cancel_check
+        # Fresh checkpoint thread per message: cross-message memory rides on `history`
+        # (seeded below), while the checkpointer only needs to survive this message's
+        # interrupt/resume cycle. Persistent cross-session checkpoints are a later phase.
+        cfg = {"configurable": {"thread_id": thread_id or uuid.uuid4().hex}}
+
+        self._emit_status(f"planning · {self._model_line()}")
+        state: Dict[str, Any] = {
+            "user_text": user_text, "pending": user_text,
+            "convo": list((history or [])[-12:]), "iterations": 0, "results": [],
+        }
+        result = self._graph.invoke(state, cfg)
         while result.get("__interrupt__"):
-            result = self._graph.invoke(Command(resume="deny"), cfg)
+            req = result["__interrupt__"][0].value or {}
+            decision = "deny"
+            if on_approval is not None:
+                try:
+                    self._emit_status(f"awaiting approval · {req.get('tool', '?')}")
+                    decision = "allow" if str(on_approval(req)).lower().startswith("allow") else "deny"
+                except Exception:  # noqa: BLE001 — a broken resolver must fail closed
+                    decision = "deny"
+            result = self._graph.invoke(Command(resume=decision), cfg)
+
+        self.last_convo = list(result.get("convo") or [])[-24:]
         return result.get("final") or "Reached the recon step limit — ask me to continue."
+
+    # ---- observability ---------------------------------------------------------
+    def _model_line(self) -> str:
+        try:
+            from hellhound.core.ai_utils import load_config
+            cfg = load_config()
+            prov = cfg.get("orchestrator_provider") or cfg.get("ai_provider") or "ollama"
+            model = cfg.get("orchestrator_model") or cfg.get("ai_model") or "(default)"
+            return f"{prov}/{model} · effort={cfg.get('effort_level', 'medium')}"
+        except Exception:  # noqa: BLE001
+            return "model unknown"
+
+    def _emit_status(self, msg: str) -> None:
+        emit = self._emit
+        fn = getattr(emit, "info", None) if emit else None
+        if callable(fn):
+            try:
+                fn(f"[dim]⋯ {msg}[/dim]")
+            except Exception:  # noqa: BLE001
+                pass
