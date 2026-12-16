@@ -1093,7 +1093,9 @@ def list_available_models() -> List[Dict[str, Any]]:
     # 5. Check Anthropic
     ant_key = api_keys.get("anthropic") or os.environ.get("ANTHROPIC_API_KEY") or (cfg.get("api_key") if str(cfg.get("api_key", "")).startswith("sk-ant-") else None)
     if ant_key:
-        for antm in ["claude-3-5-sonnet-20240620", "claude-3-5-haiku-20241022"]:
+        # Current Claude families (one key works against any id Anthropic serves — these
+        # are strong live suggestions, not a whitelist). Update when Anthropic retires one.
+        for antm in ["claude-opus-4-8", "claude-sonnet-5", "claude-haiku-4-5"]:
             is_curr = (curr_prov == "anthropic" and curr_mod == antm)
             models_list.append({
                 "name": antm,
@@ -1798,11 +1800,16 @@ def call_openai(prompt: str, api_key: str, model: str = "gpt-4o", timeout: int =
         is_o_or_gpt5 = any(k in m_low for k in ("o1", "o3", "o4", "gpt-5"))
         resolved_max_tokens = prof["max_tokens"] if is_o_or_gpt5 else min(prof["max_tokens"], 16384)
 
-        payload = {"model": model, "messages": messages, "temperature": 0.7, "max_tokens": resolved_max_tokens, "stream": True}
-        if is_o_or_gpt5 and not m_low.startswith(("o1-mini", "o1-preview")):
-            payload["reasoning_effort"] = {
-                "low": "low", "medium": "medium", "high": "high", "extra": "high", "max": "high"
-            }[prof["effort"]]
+        # Effort -> real params (capabilities.resolve): reasoning models (o*/gpt-5) take
+        # reasoning_effort and REJECT temperature; chat models keep temperature.
+        from hellhound.core.agentic.capabilities import resolve as _resolve_model_params
+        rp = _resolve_model_params("openai", model, effort=prof["effort"], temperature=0.7,
+                                   max_tokens=resolved_max_tokens, stream=True)
+        payload = {"model": model, "messages": messages, "max_tokens": resolved_max_tokens, "stream": True}
+        if rp.temperature is not None:
+            payload["temperature"] = rp.temperature
+        if rp.extra.get("reasoning_effort") and not m_low.startswith(("o1-mini", "o1-preview")):
+            payload["reasoning_effort"] = rp.extra["reasoning_effort"]
 
         if tools:
             payload["tools"] = tools
@@ -1896,20 +1903,32 @@ def call_anthropic(prompt: str, api_key: str, model: str = "claude-3-5-sonnet-20
         prof = _resolve_effort_profile(cfg, thinking=thinking, max_tokens=max_tokens, tools=tools)
         resolved_max_tokens = prof["max_tokens"]
 
+        # Map the configured effort onto Claude's REAL API params (capabilities.resolve):
+        # modern Claude (4.6+/5) uses output_config.effort + adaptive thinking and REMOVES
+        # temperature — sending it 400s on Sonnet 5 / Opus 4.7+ / Fable 5; legacy Claude uses
+        # thinking budget_tokens and keeps temperature. Replaces the old block that sent
+        # temperature=0.7 to every model.
+        from hellhound.core.agentic.capabilities import resolve as _resolve_model_params
+        rp = _resolve_model_params("anthropic", model, effort=prof["effort"],
+                                   temperature=0.7, max_tokens=resolved_max_tokens,
+                                   stream=bool(on_token))
         payload = {
             "model": model,
             "messages": messages,
-            "max_tokens": resolved_max_tokens,
-            "temperature": 0.7,
-            "stream": bool(on_token)
+            "max_tokens": rp.max_tokens or resolved_max_tokens,
+            "stream": bool(on_token),
         }
-        if not tools and prof["thinking"] and prof["effort"] in ("high", "extra", "max"):
-            m_low = (model or "").lower()
-            if any(k in m_low for k in ("claude-3-7", "claude-3.7", "claude-sonnet-4", "claude-opus-4", "claude-haiku-4", "claude-4")):
-                budget = {"high": 2048, "extra": 4096, "max": 8192}[prof["effort"]]
-                payload["thinking"] = {"type": "enabled", "budget_tokens": budget}
-                payload["temperature"] = 1
-                payload["max_tokens"] = max(resolved_max_tokens, budget + 4096)
+        if rp.temperature is not None:
+            payload["temperature"] = rp.temperature
+        if rp.extra.get("effort"):                       # modern Claude (4.6+/5)
+            payload["output_config"] = {"effort": rp.extra["effort"]}
+            if not tools and rp.extra.get("thinking") == "adaptive":
+                payload["thinking"] = {"type": "adaptive"}
+        elif not tools and rp.extra.get("thinking") == "budget":   # legacy Claude
+            budget = int(rp.extra.get("budget_tokens") or 2048)
+            payload["thinking"] = {"type": "enabled", "budget_tokens": budget}
+            payload["temperature"] = 1                    # required when legacy thinking is on
+            payload["max_tokens"] = max(payload["max_tokens"], budget + 4096)
         if system_prompt:
             payload["system"] = system_prompt
 
