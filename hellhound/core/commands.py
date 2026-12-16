@@ -357,6 +357,35 @@ def _cmd_apikey(args, ctx, emit) -> Dict[str, Any]:
     return {"response": out}
 
 
+def _cmd_agentic(args, ctx, emit) -> Dict[str, Any]:
+    """Toggle/show the LangGraph agentic orchestrator (vs the classic loop)."""
+    cfg = load_config()
+    cur = bool(cfg.get("agentic_graph"))
+    try:
+        import langgraph  # noqa: F401
+        available = True
+    except Exception:  # noqa: BLE001
+        available = False
+
+    arg = (args[0].lower().strip() if args else "")
+    if arg in ("on", "enable", "true", "1"):
+        cfg["agentic_graph"] = True
+        save_config(cfg)
+        msg = "agentic orchestrator: ON (plan → approve → execute graph)"
+        if not available:
+            msg += "\n[!] langgraph isn't importable — install requirements; the classic loop runs until it is."
+        return {"response": msg}
+    if arg in ("off", "disable", "false", "0"):
+        cfg["agentic_graph"] = False
+        save_config(cfg)
+        return {"response": "agentic orchestrator: OFF (classic in-process loop)"}
+
+    state = "ON" if cur else "OFF"
+    lg = "available" if available else "NOT installed"
+    return {"response": f"agentic orchestrator: {state}  (langgraph: {lg})\n"
+                        "usage: /agentic on | off"}
+
+
 for _c in [
     Command("help", ["h", "?"], "list commands", category="general", handler=_cmd_help),
     Command("target", ["t"], "set the active target (one host/domain)", "/target <host>", "recon", _cmd_target),
@@ -365,6 +394,7 @@ for _c in [
     Command("export", [], "write recon results to a file", "/export json|text [path]", "recon", _cmd_export),
     Command("model", [], "show or set the LLM provider/model per tier", "/model [<tier>] <provider> [model]", "config", _cmd_model),
     Command("apikey", ["set-key"], "store an LLM provider API key (and adopt it on first run)", "/apikey <provider> <key>", "config", _cmd_apikey),
+    Command("agentic", [], "toggle the LangGraph agentic orchestrator (vs classic loop)", "/agentic on|off", "config", _cmd_agentic),
 ]:
     register_command(_c)
 
