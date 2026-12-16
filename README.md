@@ -94,7 +94,7 @@ can never leave your authorized scope.
 
 ## Install
 
-**Requirements:** Python 3.10+, Linux / macOS / WSL2, and an LLM (a free NVIDIA NIM key or local
+**Requirements:** Python 3.11+, Linux / macOS / WSL2, and an LLM (a free NVIDIA NIM key or local
 Ollama is enough).
 
 ```bash

@@ -29,6 +29,14 @@ setup(
         "colorama==0.4.6",
         "textual==8.2.8",
         "rich==15.0.0",
+        # Agentic core: LangGraph drives the stateful orchestration graph
+        # (planner/approval/execute/replan nodes, checkpointing, interrupt-based
+        # human-in-the-loop). langchain-core comes in as its typed-message
+        # substrate; pydantic types the tool calls, plans and model params.
+        # LangGraph 1.x requires Python >=3.11, which sets the floor below.
+        "langgraph==1.3.3",
+        "langchain-core==1.9.5",
+        "pydantic==2.14.1",
     ],
     entry_points={
         "console_scripts": [
@@ -36,7 +44,7 @@ setup(
             "beast = hellhound.cli:main",
         ]
     },
-    python_requires=">=3.10",
+    python_requires=">=3.11",  # LangGraph 1.x (agentic core) requires >=3.11
     classifiers=[
         "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
         "Programming Language :: Python :: 3",

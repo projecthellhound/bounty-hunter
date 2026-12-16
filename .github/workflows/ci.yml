@@ -16,13 +16,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        # Floor is 3.11: the agentic core (LangGraph 1.x) requires >=3.11.
+        python-version: ["3.11", "3.12", "3.13"]
         # macOS runners are scarce on the free tier; request only 2 (the version
         # extremes) so jobs get a runner instead of queuing out. Linux covers the
         # full version range.
         exclude:
-          - os: macos-latest
-            python-version: "3.11"
           - os: macos-latest
             python-version: "3.12"
 
