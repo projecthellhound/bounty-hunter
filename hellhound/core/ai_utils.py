@@ -135,10 +135,14 @@ def load_config() -> Dict[str, Any]:
     default_config: Dict[str, Any] = {
         "ai_provider": "ollama",
         "ai_model": "",
+        # ONE model drives everything by default. The orchestrator/synthesizer tiers
+        # still exist for power users (and a future advisor pairing), but out of the box
+        # both point at the same model so there's nothing to configure twice — most people
+        # run a single model, and /model and /apikey set both tiers together.
         "orchestrator_provider": "ollama",
         "orchestrator_model": "",
-        "synthesizer_provider": "nvidia",
-        "synthesizer_model": NVIDIA_DEFAULT_MODEL,
+        "synthesizer_provider": "ollama",
+        "synthesizer_model": "",
         "api_key": "ollama",
         "researcher_handle": "",
         # Output-token ceiling for every single orchestrator/synthesizer
@@ -229,10 +233,13 @@ def load_config() -> Dict[str, Any]:
                     data["orchestrator_provider"] = legacy_prov
                 if "orchestrator_model" not in data:
                     data["orchestrator_model"] = legacy_model
+                # Single-model by default: the synthesizer mirrors the orchestrator unless
+                # the user explicitly split them. (Old configs that already stored a separate
+                # synthesizer tier keep it — this backfill only fills a missing field.)
                 if "synthesizer_provider" not in data:
-                    data["synthesizer_provider"] = "nvidia" if ("api_keys" in data and "nvidia" in data.get("api_keys", {})) else legacy_prov
+                    data["synthesizer_provider"] = data.get("orchestrator_provider") or legacy_prov
                 if "synthesizer_model" not in data:
-                    data["synthesizer_model"] = NVIDIA_DEFAULT_MODEL if data.get("synthesizer_provider") == "nvidia" else legacy_model
+                    data["synthesizer_model"] = data.get("orchestrator_model") or legacy_model
                 return data
             return default_config
     except Exception as e:

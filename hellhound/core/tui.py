@@ -648,11 +648,15 @@ class SettingsScreen(ModalScreen):
     ]
     DEFAULT_CSS = """
     SettingsScreen { align: center middle; background: $background 60%; }
-    #settings-box { width: 82%; height: 82%; background: #0d0f16; border: round #3a1318; padding: 1 2; }
+    #settings-box { width: 78%; height: 80%; background: #0d0f16; border: round #3a1318; padding: 1 2; }
     #settings-head { height: auto; padding: 0 0 1 0; color: #cdd2db; }
-    #effort-row { height: auto; padding: 0 0 1 0; }
-    #effort-row Button { margin: 0 1 0 0; min-width: 9; }
+    #effort-row { height: 1; margin: 0 0 1 0; }
+    #effort-row Static { width: auto; padding: 0 2 0 0; color: #6b7280; }
+    #effort-row Button { height: 1; min-width: 6; max-width: 10; margin: 0 1 0 0; border: none; padding: 0 1; }
     #effort-note { height: auto; color: #848b97; padding: 0 0 1 0; }
+    #agentic-row { height: 1; margin: 0 0 1 0; }
+    #agentic-row Static { width: auto; padding: 0 2 0 0; color: #6b7280; }
+    #agentic-row Button { height: 1; min-width: 10; border: none; padding: 0 1; }
     #model-list { height: 1fr; scrollbar-color: #5a1f27; border: round #22262f; }
     """
 
@@ -667,22 +671,31 @@ class SettingsScreen(ModalScreen):
         effort = str(self._cfg.get("effort_level") or "medium").lower()
         return prov, model, effort
 
+    def _head_markup(self) -> str:
+        prov, model, effort = self._cur()
+        agentic = "on" if self._cfg.get("agentic_graph") else "off"
+        return (f"[bold red]⚙ Settings[/bold red]  [dim]·[/dim]  "
+                f"[white]{_rich_escape(prov)} / {_rich_escape(model or '(default)')}[/white]  "
+                f"[dim]· effort[/dim] [white]{_rich_escape(effort)}[/white]  "
+                f"[dim]· agentic[/dim] [white]{agentic}[/white]\n"
+                f"[dim]click a model, effort, or the agentic toggle · one model drives everything · Esc to close[/dim]")
+
     def compose(self) -> ComposeResult:
         from textual.containers import Horizontal as _H, Vertical as _V
-        prov, model, effort = self._cur()
+        _, _, effort = self._cur()
+        agentic = bool(self._cfg.get("agentic_graph"))
         with _V(id="settings-box"):
-            yield Static(Content.from_markup(
-                f"[bold red]⚙ Settings[/bold red]  [dim]·[/dim]  active: "
-                f"[white]{_rich_escape(prov)} / {_rich_escape(model or '(default)')}[/white]  "
-                f"[dim]· effort[/dim] [white]{_rich_escape(effort)}[/white]\n"
-                f"[dim]click a model or effort · Esc to close[/dim]"),
-                id="settings-head", markup=True)
+            yield Static(Content.from_markup(self._head_markup()), id="settings-head", markup=True)
             with _H(id="effort-row"):
+                yield Static("effort")
                 for lvl in _EFFORT_LEVELS:
-                    b = Button(lvl, id=f"eff-{lvl}",
-                               variant=("primary" if lvl == effort else "default"))
-                    yield b
+                    yield Button(lvl, id=f"eff-{lvl}",
+                                 variant=("primary" if lvl == effort else "default"))
             yield Static("", id="effort-note", markup=True)
+            with _H(id="agentic-row"):
+                yield Static("agent")
+                yield Button(f"agentic: {'on' if agentic else 'off'}", id="agentic-toggle",
+                             variant=("success" if agentic else "default"))
             yield OptionList(id="model-list")
 
     def on_mount(self) -> None:
@@ -742,25 +755,29 @@ class SettingsScreen(ModalScreen):
                 f"[#848b97]{_rich_escape(model or 'this model')} has no reasoning-effort knob — effort disabled[/]"))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
+        from hellhound.core.ai_utils import save_config
         bid = event.button.id or ""
+        if bid == "agentic-toggle":
+            new = not bool(self._cfg.get("agentic_graph"))
+            self._cfg["agentic_graph"] = new
+            save_config(self._cfg)
+            b = self.query_one("#agentic-toggle", Button)
+            b.label = f"agentic: {'on' if new else 'off'}"
+            b.variant = "success" if new else "default"
+            self._refresh_head()
+            return
         if not bid.startswith("eff-"):
             return
         lvl = bid[4:]
         if lvl not in _EFFORT_LEVELS or not self._reasoning_ok():
             return
-        from hellhound.core.ai_utils import save_config
         self._cfg["effort_level"] = lvl
         save_config(self._cfg)
         self._sync_effort()
         self._refresh_head()
 
     def _refresh_head(self) -> None:
-        prov, model, effort = self._cur()
-        self.query_one("#settings-head", Static).update(Content.from_markup(
-            f"[bold red]⚙ Settings[/bold red]  [dim]·[/dim]  active: "
-            f"[white]{_rich_escape(prov)} / {_rich_escape(model or '(default)')}[/white]  "
-            f"[dim]· effort[/dim] [white]{_rich_escape(effort)}[/white]\n"
-            f"[dim]click a model or effort · Esc to close[/dim]"))
+        self.query_one("#settings-head", Static).update(Content.from_markup(self._head_markup()))
 
     def action_dismiss_screen(self) -> None:
         self.dismiss(None)

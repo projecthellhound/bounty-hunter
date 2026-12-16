@@ -56,7 +56,20 @@ async def _run():
         app.pop_screen(); await pilot.pause()
         print("  PASS  effort enabled for reasoning model + click persists")
 
-        # 3. Approval modal: 'a' => allow, 'd' => deny (dismiss value).
+        # 3. Agentic toggle button flips the flag. Fresh screen per direction so two
+        #    rapid pilot clicks aren't coalesced into a double-click.
+        c = load_config(); c["agentic_graph"] = False; save_config(c)
+        await app.push_screen(SettingsScreen()); await pilot.pause()
+        await pilot.click("#agentic-toggle"); await pilot.pause()
+        assert load_config().get("agentic_graph") is True, "toggle should enable agentic"
+        app.pop_screen(); await pilot.pause()
+        await app.push_screen(SettingsScreen()); await pilot.pause()
+        await pilot.click("#agentic-toggle"); await pilot.pause()
+        assert load_config().get("agentic_graph") is False, "toggle should disable agentic"
+        app.pop_screen(); await pilot.pause()
+        print("  PASS  agentic toggle button flips the flag")
+
+        # 4. Approval modal: 'a' => allow, 'd' => deny (dismiss value).
         res = []
         app.push_screen(ApprovalScreen({"tool": "httpx", "args": {"url": "http://x"},
                                         "risk": "high", "reason": "r"}), callback=res.append)

@@ -176,9 +176,9 @@ def _has_key(cfg: Dict[str, Any], provider: str) -> bool:
 def _is_fresh_config(cfg: Dict[str, Any]) -> bool:
     """True while nothing provider-related has been chosen yet: no stored cloud
     key and no real legacy api_key (the shipped default is the sentinel string
-    "ollama"). The tier *providers* are deliberately NOT consulted — the shipped
-    default is already mixed (orchestrator=ollama, synthesizer=nvidia), so there
-    is no all-local state to detect. On a fresh config the first cloud key stored
+    "ollama"). The tier *providers* are deliberately NOT consulted — they default
+    to the same single model, so "freshness" keys off stored keys, not routing.
+    On a fresh config the first cloud key stored
     should be adopted as the active provider for BOTH tiers; otherwise the
     orchestrator stays on the default local Ollama, which a fresh user has no
     daemon for, and the next message dies on 'Ollama returned status 404' with
