@@ -1,0 +1,45 @@
+name: Release plugin
+
+# On a pushed v* tag: run the smoke + MCP tests, build the plugin zip, and attach it to
+# the GitHub Release for that tag. Actions are pinned to commit SHAs (supply-chain hygiene).
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write   # create the release and upload the asset
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b  # v5.3.0
+        with:
+          python-version: "3.11"
+
+      - name: Install (as a user would)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install .
+
+      - name: Smoke test
+        run: python tests/smoke_test.py
+
+      - name: MCP server tests
+        run: python tests/test_mcp.py
+
+      - name: Build plugin zip
+        run: python scripts/build_plugin.py
+
+      - name: Attach zip to the release
+        uses: softprops/action-gh-release@c95fe1489396fe8a9eb87c0abf8aa5b2ef267fda  # v2.2.1
+        with:
+          files: dist/beast-plugin-v*.zip
+          fail_on_unmatched_files: true
