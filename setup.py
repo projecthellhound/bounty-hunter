@@ -37,11 +37,16 @@ setup(
         "langgraph==1.3.3",
         "langchain-core==1.9.5",
         "pydantic==2.14.1",
+        # MCP server (`beast-mcp`): exposes the recon tools to an MCP client. Imported
+        # ONLY by hellhound/mcp_server.py, so the TUI runs even if this is absent.
+        "mcp==1.30.0",
     ],
     entry_points={
         "console_scripts": [
-            # TUI-only: `beast` launches the interactive recon console directly.
+            # TUI: `beast` launches the interactive recon console directly.
             "beast = hellhound.cli:main",
+            # MCP stdio server: recon tools for an MCP client (e.g. Claude). No LLM here.
+            "beast-mcp = hellhound.mcp_server:main",
         ]
     },
     python_requires=">=3.11",  # LangGraph 1.x (agentic core) requires >=3.11
