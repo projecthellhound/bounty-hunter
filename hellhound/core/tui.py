@@ -657,6 +657,10 @@ class SettingsScreen(ModalScreen):
     #agentic-row { height: 1; margin: 0 0 1 0; }
     #agentic-row Static { width: auto; padding: 0 2 0 0; color: #6b7280; }
     #agentic-row Button { height: 1; min-width: 10; border: none; padding: 0 1; }
+    #advisor-row { height: 1; margin: 0 0 0 0; }
+    #advisor-row Static { width: auto; padding: 0 1 0 0; color: #6b7280; }
+    #advisor-row Button { height: 1; min-width: 10; border: none; padding: 0 1; }
+    #advisor-note { height: auto; color: #848b97; padding: 0 0 1 0; }
     #model-list { height: 1fr; scrollbar-color: #5a1f27; border: round #22262f; }
     """
 
@@ -696,11 +700,28 @@ class SettingsScreen(ModalScreen):
                 yield Static("agent")
                 yield Button(f"agentic: {'on' if agentic else 'off'}", id="agentic-toggle",
                              variant=("success" if agentic else "default"))
+            advisor = bool(self._cfg.get("advisor_enabled"))
+            with _H(id="advisor-row"):
+                yield Static("advisor")
+                yield Button(f"advisor: {'on' if advisor else 'off'}", id="advisor-toggle",
+                             variant=("success" if advisor else "default"))
+            yield Static("", id="advisor-note", markup=True)
             yield OptionList(id="model-list")
 
     def on_mount(self) -> None:
         self._populate_models()
         self._sync_effort()
+        self._sync_advisor_note()
+
+    def _sync_advisor_note(self) -> None:
+        on = bool(self._cfg.get("advisor_enabled"))
+        note = self.query_one("#advisor-note", Static)
+        if on:
+            note.update(Content.from_markup(
+                "[#848b97]advisor = synthesizer tier · executor = orchestrator tier — set each with "
+                "[white]/model orchestrator <executor>[/] and [white]/model synthesizer <advisor>[/][/]"))
+        else:
+            note.update(Content.from_markup("[dim]advisor off — one model does everything[/dim]"))
 
     # -- models --
     def _populate_models(self) -> None:
@@ -765,6 +786,15 @@ class SettingsScreen(ModalScreen):
             b.label = f"agentic: {'on' if new else 'off'}"
             b.variant = "success" if new else "default"
             self._refresh_head()
+            return
+        if bid == "advisor-toggle":
+            new = not bool(self._cfg.get("advisor_enabled"))
+            self._cfg["advisor_enabled"] = new
+            save_config(self._cfg)
+            b = self.query_one("#advisor-toggle", Button)
+            b.label = f"advisor: {'on' if new else 'off'}"
+            b.variant = "success" if new else "default"
+            self._sync_advisor_note()
             return
         if not bid.startswith("eff-"):
             return

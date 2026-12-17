@@ -69,6 +69,14 @@ async def _run():
         app.pop_screen(); await pilot.pause()
         print("  PASS  agentic toggle button flips the flag")
 
+        # 3b. Advisor toggle button flips its flag too.
+        c = load_config(); c["advisor_enabled"] = False; save_config(c)
+        await app.push_screen(SettingsScreen()); await pilot.pause()
+        await pilot.click("#advisor-toggle"); await pilot.pause()
+        assert load_config().get("advisor_enabled") is True, "toggle should enable advisor"
+        app.pop_screen(); await pilot.pause()
+        print("  PASS  advisor toggle button flips the flag")
+
         # 4. Approval modal: 'a' => allow, 'd' => deny (dismiss value).
         res = []
         app.push_screen(ApprovalScreen({"tool": "httpx", "args": {"url": "http://x"},

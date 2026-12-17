@@ -109,6 +109,32 @@ def t_scope_gate_through_graph():
     assert sv and "SCOPE" in sv[0]["error"], sv  # gate refuses out-of-scope even when the LLM asks
 
 
+def t_advisor_pairing():
+    """With advisor_enabled, a strong model (synthesizer tier) advises and the executor
+    (orchestrator tier) tool-calls, steered by that advice injected into its system prompt."""
+    from hellhound.core.ai_utils import load_config, save_config
+    _calls["crtsh_subdomains"] = 0
+    cfg = load_config(); cfg["agentic_graph"] = True; cfg["advisor_enabled"] = True; save_config(cfg)
+
+    roles, systems = [], []
+    def fake(*a, **k):
+        role = k.get("role"); roles.append(role); systems.append(k.get("system_prompt") or "")
+        if role == "synthesizer":                       # advisor: no tools, just strategy
+            assert not k.get("tools"), "advisor must not be given tools"
+            return "Prioritise passive CT-log enumeration before any active probe."
+        n = sum(1 for r in roles if r == "orchestrator")
+        return {"tool": "crtsh_subdomains", "args": {"domain": "example.com"}} if n == 1 else "Done."
+    ai.ask_neural_core = fake
+    try:
+        out = _agent().handle_message("map the attack surface")
+        assert "synthesizer" in roles, "advisor (synthesizer) must be consulted"
+        exec_sys = [s for r, s in zip(roles, systems) if r == "orchestrator"]
+        assert any("ADVISOR GUIDANCE" in s for s in exec_sys), "advice must reach the executor"
+        assert _calls["crtsh_subdomains"] == 1 and "Done" in out, (out, _calls)
+    finally:
+        cfg = load_config(); cfg["advisor_enabled"] = False; cfg["agentic_graph"] = False; save_config(cfg)
+
+
 def t_handle_message_delegates_when_flag_on():
     """With agentic_graph=True, Agent.handle_message drives the graph: streaming through
     on_token, history persisted, approval auto-denied with no resolver."""
@@ -134,6 +160,7 @@ if __name__ == "__main__":
     check("active tool needs approval, then allow runs it", t_active_requires_approval_then_allow)
     check("deny blocks the executor", t_active_deny_blocks)
     check("scope gate refuses out-of-scope through the graph", t_scope_gate_through_graph)
+    check("advisor pairing: synthesizer advises, orchestrator executes", t_advisor_pairing)
     check("handle_message delegates to the graph when flag is on", t_handle_message_delegates_when_flag_on)
     print()
     if _failures:

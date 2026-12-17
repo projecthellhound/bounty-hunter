@@ -183,6 +183,12 @@ def load_config() -> Dict[str, Any]:
         # in Agent.handle_message runs. Both drive the SAME scope-gated execute_tool;
         # this only swaps the orchestrator, never the safety path.
         "agentic_graph": False,
+        # Opt-in advisor pairing (agentic mode only). When true, a strong "advisor" model
+        # (the SYNTHESIZER tier) gives strategic guidance each step and a cheaper "executor"
+        # model (the ORCHESTRATOR tier) does the actual tool-calling, steered by that advice.
+        # When false (default), one model does everything. Set the two models with
+        # /model orchestrator <executor> and /model synthesizer <advisor>.
+        "advisor_enabled": False,
         "auto_install_missing_tools": False,
         # Default requests/sec cap applied to ffuf/feroxbuster fuzzing runs
         # (vhost_fuzz, content_discovery, fuzz_hunter). Neither tool caps
@@ -220,6 +226,8 @@ def load_config() -> Dict[str, Any]:
                     data["auto_install_missing_tools"] = False
                 if "agentic_graph" not in data:
                     data["agentic_graph"] = False
+                if "advisor_enabled" not in data:
+                    data["advisor_enabled"] = False
                 if "max_agent_iterations" not in data:
                     data["max_agent_iterations"] = default_config["max_agent_iterations"]
                 if "fuzz_rate_limit" not in data:

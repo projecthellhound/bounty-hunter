@@ -40,6 +40,7 @@ class GraphState(TypedDict, total=False):
     calls: List[Dict[str, Any]]     # tool calls the LLM just proposed
     decisions: Dict[str, str]       # tool-call signature -> "allow"/"deny"
     results: List[Dict[str, Any]]   # typed ToolResult dicts, accumulated
+    advice: str                     # latest advisor guidance (advisor pairing only)
     iterations: int
     final: str
 
@@ -62,14 +63,43 @@ class ReconGraph:
         self.last_convo: List[Dict[str, str]] = []
 
     # ---- nodes -----------------------------------------------------------------
+    def _advise(self, state: GraphState) -> Dict[str, Any]:
+        """Opt-in advisor: a strong model (synthesizer tier) gives strategic guidance that
+        the executor (orchestrator tier) follows. No-op (and no extra LLM call) unless
+        advisor_enabled. The advisor never calls tools — it only advises."""
+        from hellhound.core.ai_utils import ask_neural_core, load_config
+        if not load_config().get("advisor_enabled"):
+            return {"advice": state.get("advice") or ""}
+        if self._cancel_check and self._cancel_check():
+            return {"advice": state.get("advice") or ""}
+        results = state.get("results") or []
+        recent = json.dumps(results[-4:], default=str)[:2000]
+        goal = state.get("user_text") or ""
+        strat = (f"You are the strategic ADVISOR for an authorised recon agent.\n"
+                 f"Operator goal: {goal}\n"
+                 f"Recent tool results (may be empty at the start):\n{recent or '(none yet)'}\n\n"
+                 "Give brief, concrete guidance for the next step: which recon tools/techniques "
+                 "to prioritise and why, what to avoid, and when to stop. Do NOT call tools or "
+                 "invent results — advise in 3-5 sentences.")
+        self._emit_status("consulting advisor")
+        advice = ask_neural_core(
+            prompt=strat, system_prompt="You are a senior reconnaissance strategist.",
+            role="synthesizer", tools=None, cancel_check=self._cancel_check,
+        )
+        return {"advice": advice if isinstance(advice, str) else (state.get("advice") or "")}
+
     def _agent_turn(self, state: GraphState) -> Dict[str, Any]:
         from hellhound.core.ai_utils import ask_neural_core
         convo = list(state.get("convo") or [])
         if self._cancel_check and self._cancel_check():
             return {"convo": convo, "calls": [], "final": state.get("final") or ""}
         pending = state.get("pending") or state.get("user_text") or ""
+        system = self.agent._system_prompt()
+        advice = state.get("advice")
+        if advice:
+            system += f"\n\nADVISOR GUIDANCE (follow this strategy for your next tool choices):\n{advice}"
         resp = ask_neural_core(
-            prompt=pending, system_prompt=self.agent._system_prompt(), history=convo,
+            prompt=pending, system_prompt=system, history=convo,
             tools=self.agent._build_native_tools(), tool_choice="auto", role="orchestrator",
             on_token=self._on_token, cancel_check=self._cancel_check,
         )
@@ -138,17 +168,19 @@ class ReconGraph:
         if cap is None:
             from hellhound.core.ai_utils import load_config
             cap = int(load_config().get("max_agent_iterations", 40) or 40)
-        return END if int(state.get("iterations") or 0) >= cap else "agent_turn"
+        return END if int(state.get("iterations") or 0) >= cap else "advise"
 
     def _build(self) -> StateGraph:
         g = StateGraph(GraphState)
+        g.add_node("advise", self._advise)       # no-op unless advisor_enabled
         g.add_node("agent_turn", self._agent_turn)
         g.add_node("approve", self._approve)
         g.add_node("execute", self._execute)
-        g.add_edge(START, "agent_turn")
+        g.add_edge(START, "advise")
+        g.add_edge("advise", "agent_turn")
         g.add_conditional_edges("agent_turn", self._after_turn, {"approve": "approve", END: END})
         g.add_edge("approve", "execute")
-        g.add_conditional_edges("execute", self._after_execute, {"agent_turn": "agent_turn", END: END})
+        g.add_conditional_edges("execute", self._after_execute, {"advise": "advise", END: END})
         return g
 
     # ---- public ----------------------------------------------------------------
