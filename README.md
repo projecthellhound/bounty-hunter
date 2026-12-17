@@ -169,6 +169,39 @@ Type `/` for the palette. Commands: `/target`, `/scope`, `/show`, `/export json|
 
 ---
 
+## Use Beast as a Claude plugin
+
+Prefer to drive Beast from **Claude Code**? Install the `beast` plugin: Claude does the
+thinking and calls Beast's recon tools over MCP, while Beast runs them behind the same
+unconditional scope gate. **Recon only — no exploitation — and recon runs locally on your
+machine.**
+
+**Prerequisites:** Python **3.11+** on your `PATH` as `python3`, and the recon binaries for
+full coverage (subfinder, httpx, naabu, dnsx, katana, ffuf, gau, waymore, jsluice, gf, dig).
+The plugin's `check_tools` reports what's missing; it never installs anything for you.
+
+**Install:**
+
+1. Download **`beast-plugin-v<version>.zip`** from the [latest GitHub Release](https://github.com/projecthellhound/bounty-hunter/releases) and unzip it.
+2. In Claude Code:
+   ```
+   /plugin marketplace add /absolute/path/to/the/unzipped/folder
+   /plugin install beast@beast
+   ```
+   First run builds a private virtualenv under the plugin's data dir (one-time; needs network).
+   To try it for a single session without installing: `claude --plugin-dir /path/to/unzipped`.
+
+**How scope works:** Claude asks you for the program name and the exact in-scope and
+out-of-scope entries (paste them from the program's official scope page), then calls
+`set_scope`. **Until a scope is set, every recon tool refuses.** Out-of-scope targets are
+blocked by the gate even if asked for.
+
+> **Never auto-allow the `set_scope` tool.** Approving `set_scope` is how *you* authorize
+> what Beast may touch — review the program and the in/out scope every time. The server
+> cannot verify authorization; **your approval is the authorization.**
+
+---
+
 ## Contributing — this is yours to grow
 
 Beast is **open and community-driven.** Today it runs recon and assists with your testing — but it's
