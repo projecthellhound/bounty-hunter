@@ -51,7 +51,8 @@ setup(
     },
     python_requires=">=3.11",  # LangGraph 1.x (agentic core) requires >=3.11
     classifiers=[
-        "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
+        # License is declared via the SPDX `license` field above; the license
+        # classifier is deprecated in modern setuptools, so it's intentionally omitted.
         "Programming Language :: Python :: 3",
         "Environment :: Console",
         "Topic :: Security",

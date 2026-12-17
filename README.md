@@ -74,6 +74,10 @@ can never leave your authorized scope.
 - **Crawling & JS intel** — `katana`, `gf` pattern triage, JS endpoint/secret extraction.
 - **Passive OSINT** — Wayback / waymore / OTX / urlscan / VirusTotal, company intel, cloud assets, dorking.
 - **Offensive assistance** — generates payloads, scripts, and PoCs for *your* authorized testing.
+- **Real agentic engine** — a **LangGraph** state machine (plan → approve → execute → re-plan),
+  not a prompt wrapper: human-in-the-loop approval for target-hitting tools, reasoning-effort
+  mapped to each provider's *real* API params, and an optional advisor pairing (a strong model
+  strategizes, a cheap one executes). Toggle with `/agentic on`; configure by click in `Ctrl+S`.
 - **Any LLM** — Ollama (local/free), NVIDIA NIM (free credits), Claude, Gemini, OpenAI.
 - **Output** — rendered Markdown in the TUI, plus `/export` to text or JSON.
 
@@ -190,6 +194,8 @@ The plugin's `check_tools` reports what's missing; it never installs anything fo
    ```
    First run builds a private virtualenv under the plugin's data dir (one-time; needs network).
    To try it for a single session without installing: `claude --plugin-dir /path/to/unzipped`.
+
+**Full step-by-step, prerequisites, tool list, and troubleshooting: [PLUGIN_SETUP.md](PLUGIN_SETUP.md).**
 
 **How scope works:** Claude asks you for the program name and the exact in-scope and
 out-of-scope entries (paste them from the program's official scope page), then calls
