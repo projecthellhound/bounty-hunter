@@ -52,8 +52,6 @@ def main() -> None:
             subprocess.check_call(pip + ["--upgrade", "pip"], stdout=sys.stderr.fileno())
             if req.exists():
                 subprocess.check_call(pip + ["-r", str(req)], stdout=sys.stderr.fileno())
-            # Install the bundled package (root carries setup.py + hellhound/).
-            subprocess.check_call(pip + [str(root)], stdout=sys.stderr.fileno())
         except subprocess.CalledProcessError as e:
             log(f"dependency install failed: {e}. Check network access and Python/pip.")
             sys.exit(1)
@@ -63,6 +61,9 @@ def main() -> None:
     env = dict(os.environ)
     env["BEAST_HOME"] = str(state)
     env.setdefault("CLAUDE_PLUGIN_DATA", str(data))
+    # The bundled `hellhound` package sits at the plugin root — put it on PYTHONPATH so the
+    # venv (which has only the third-party deps) can import it, with no package build step.
+    env["PYTHONPATH"] = str(root) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     # Hand off to the server. subprocess (not execve) so it works on Windows too; stdin/
     # stdout/stderr are inherited, so the server speaks MCP on the pipe Claude gave us.
     proc = subprocess.run([str(py), "-m", "hellhound.mcp_server"], env=env)
