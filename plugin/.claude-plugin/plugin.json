@@ -1,0 +1,11 @@
+{
+  "name": "beast",
+  "displayName": "Beast",
+  "version": "1.0.0",
+  "description": "Scope-gated recon / attack-surface mapping for authorized bug-bounty testing. Exposes Beast's reconnaissance toolchain to Claude over MCP — Claude does the thinking, Beast runs the tools behind an unconditional scope gate. Recon only; no exploitation.",
+  "author": "Project Hellhound",
+  "homepage": "https://github.com/projecthellhound/bounty-hunter",
+  "repository": "https://github.com/projecthellhound/bounty-hunter",
+  "license": "AGPL-3.0-or-later",
+  "keywords": ["security", "bug-bounty", "recon", "reconnaissance", "attack-surface", "mcp", "pentest"]
+}

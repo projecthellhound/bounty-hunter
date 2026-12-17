@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "beast": {
+      "command": "python3",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/launch.py"]
+    }
+  }
+}
