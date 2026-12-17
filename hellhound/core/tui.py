@@ -541,7 +541,14 @@ class TextualEmit(PlainEmit):
 
     # No-op spinner/progress hooks the agent may call — the UI shows liveness
     # via the input state and the streaming response, so these are silent.
-    def set_label(self, label: str): pass
+    def set_label(self, label: str):
+        # Heartbeat ("<tool> still running (Ns)") updates the working-status line IN
+        # PLACE — never a new transcript line per tick.
+        try:
+            self._app.call_from_thread(
+                lambda: self._app.query_one("#working", WorkingIndicator).set_label(str(label)))
+        except Exception:
+            pass
     def set_token_count(self, count: int): pass
     def stop_indicator(self): pass
     def restart_indicator(self, label: str = ""): pass

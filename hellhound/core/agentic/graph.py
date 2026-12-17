@@ -237,9 +237,11 @@ class ReconGraph:
         try:
             from hellhound.core.ai_utils import load_config
             cfg = load_config()
-            prov = cfg.get("orchestrator_provider") or cfg.get("ai_provider") or "ollama"
-            model = cfg.get("orchestrator_model") or cfg.get("ai_model") or "(default)"
-            return f"{prov}/{model} · effort={cfg.get('effort_level', 'medium')}"
+            prov = str(cfg.get("orchestrator_provider") or cfg.get("ai_provider") or "ollama")
+            model = str(cfg.get("orchestrator_model") or cfg.get("ai_model") or "(default)")
+            # NVIDIA model ids already carry a "nvidia/" prefix — don't double it.
+            label = model if model.startswith(f"{prov}/") else f"{prov}/{model}"
+            return f"{label} · effort={cfg.get('effort_level', 'medium')}"
         except Exception:  # noqa: BLE001
             return "model unknown"
 

@@ -94,6 +94,8 @@ class PlainEmit:
     def __init__(self, socketio=None):
         self.socketio = socketio
         self.animator = _AnimatorShim(self)
+        self._hb_open = False   # a \r heartbeat line is currently open (TTY)
+        self._hb_said = False   # heartbeat already printed once (non-TTY, this tool)
 
     def __call__(self, msg):
         self._send(msg)
@@ -109,8 +111,26 @@ class PlainEmit:
         self.warn(msg)
 
     def set_label(self, label: str):
-        """Update active status label if supported."""
-        pass
+        """In-place status heartbeat — ONE updating line, never a new line per tick.
+
+        On a TTY, rewrite the current line with \\r (so "foo still running (2s)…(4s)…"
+        updates in place). When stdout is piped/captured (no TTY), print the line once and
+        suppress repeats until the next real output resets it. This is what keeps a
+        long-running tool from flooding the transcript with near-identical heartbeat lines.
+        """
+        import re as _re
+        import sys as _sys
+        line = _re.sub(r"\[/?[^\]]*\]", "", str(label or "")).rstrip()
+        try:
+            if _sys.stdout.isatty():
+                _sys.stdout.write("\r\033[K" + line)
+                _sys.stdout.flush()
+                self._hb_open = True
+            elif not self._hb_said:
+                print(line, flush=True)
+                self._hb_said = True
+        except Exception:
+            pass
 
     def tool_start(self, tool_name: str, args: dict):
         """Emits start of tool execution."""
@@ -175,6 +195,16 @@ class PlainEmit:
         pass
 
     def _send(self, msg):
+        # Close any open \r heartbeat line (TTY) and let the next tool's heartbeat
+        # print once again (non-TTY) — a real line of output ends the heartbeat.
+        if getattr(self, "_hb_open", False):
+            try:
+                import sys as _sys
+                _sys.stdout.write("\n"); _sys.stdout.flush()
+            except Exception:
+                pass
+            self._hb_open = False
+        self._hb_said = False
         if _rich_console:
             try:
                 _rich_console.print(msg)

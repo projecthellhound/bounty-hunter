@@ -285,10 +285,13 @@ def _run_cmd_with_heartbeat(cmd, timeout: int, emit: Any, label: str,
                 # flooding this was supposed to have already fixed.
                 # Detect BOTH shapes: the wrapper (has .indicator) and a
                 # bare ThinkingIndicator passed directly as emit.
-                _live_indicator = (isinstance(emit, ThinkingIndicator)
-                                   or getattr(emit, "indicator", None) is not None
-                                   or getattr(emit, "live_status", False))  # GUI: set_label updates the turn-status bar in place
-                if emit and _live_indicator and hasattr(emit, "set_label"):
+                # Every emit backend's set_label now updates ONE status line in place
+                # (PlainEmit rewrites with \r on a TTY / prints once when piped;
+                # TextualEmit updates the working indicator; ThinkingIndicator relabels
+                # its spinner) — so the heartbeat never floods the transcript with a new
+                # "still running (Ns)..." line per tick. Fall back to info() only for an
+                # exotic backend that somehow has no set_label at all.
+                if emit and hasattr(emit, "set_label"):
                     emit.set_label(f"{label} still running ({elapsed_s}s)")
                 elif emit and hasattr(emit, "info"):
                     # No leading "[*] " here — every emit backend's own
