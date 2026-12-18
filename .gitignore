@@ -1,4 +1,4 @@
-__pycache__/
+\__pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
@@ -6,4 +6,4 @@ venv/
 build/
 dist/
 .DS_Store
-tests/*
+tests/
