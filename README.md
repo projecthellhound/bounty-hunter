@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="Images/hellhound.gif" alt="Beast — Bounty Hunter" width="400">
+<img src="Images/hellhound.gif" alt="Beast — Bounty Hunter" width="100%">
 
 # Beast — AI Bug Bounty Hunter
 
