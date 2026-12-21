@@ -1,60 +1,79 @@
 <div align="center">
 
+<a href="https://hellhound.triopsecurity.com"><img src="Images/project-hellhound.png" width="460" alt="Project Hellhound"></a>
+
 # Beast — AI Bug Bounty Hunter
 
-### A free, open-source agentic AI for bug hunting in your terminal
+### Free, open-source agentic AI for bug hunting
 
-**Give Beast a question. Watch it choose tools, read the results and decide what to do next.**<br>
-Run it locally with Ollama or bring your own model.
+Ask a question in your terminal. Watch Beast choose tools, interpret the results and explain what the evidence supports.
 
-[Get started](#install) · [See the workflow](#a-hunt-in-beast) · [Use the Claude plugin](#use-beast-as-a-claude-plugin) · [Contribute](#contributing)
+**27 registered tools** &nbsp; • &nbsp; **5 model providers** &nbsp; • &nbsp; **4 report formats**
 
 [![CI](https://github.com/projecthellhound/bounty-hunter/actions/workflows/ci.yml/badge.svg)](https://github.com/projecthellhound/bounty-hunter/actions/workflows/ci.yml)
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg?style=flat-square)](LICENSE)
-![status](https://img.shields.io/badge/status-active%20·%20contributions%20welcome-brightgreen?style=flat-square)
-![interface](https://img.shields.io/badge/interface-TUI-green?style=flat-square)
-<img src="https://img.shields.io/badge/AI-Ollama%20%7C%20NVIDIA%20NIM%20%7C%20Claude%20%7C%20Gemini%20%7C%20OpenAI-red?style=flat-square" alt="AI"/>
-<img src="https://img.shields.io/badge/Recon-Subfinder%20%7C%20HTTPX%20%7C%20Naabu%20%7C%20Katana%20%7C%20FFUF%20%7C%20DNSX-orange?style=flat-square" alt="Toolchain"/>
+[![Python 3.11 or newer](https://img.shields.io/badge/Python-3.11%2B-b91c1c?style=flat-square&logo=python&logoColor=white&labelColor=202124)](#installation)
+[![Claude Code plugin](https://img.shields.io/badge/Claude_Code-MCP-b91c1c?style=flat-square&labelColor=202124)](#claude-code)
+[![License](https://img.shields.io/badge/License-AGPL--3.0%2B-b91c1c?style=flat-square&labelColor=202124)](LICENSE)
 
-<img src="Images/hellhound.gif" alt="Beast terminal demo" width="100%"/>
+Built by **Project Hellhound** for the bug bounty community
+
+[![Website](https://img.shields.io/badge/Website-hellhound.triopsecurity.com-b91c1c?style=for-the-badge&labelColor=202124)](https://hellhound.triopsecurity.com)
+[![Join our Discord](https://img.shields.io/badge/Join_our_Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/f67Mzsp5a)
+[![GitHub](https://img.shields.io/badge/GitHub-202124?style=for-the-badge&logo=github&logoColor=white)](https://github.com/projecthellhound)
+
+[🚀 Install](#installation) • [🎬 Demo](#demo) • [🏗️ Architecture](#architecture) • [🧰 Features](#features) • [🤖 Models](#model-setup) • [⌨️ Commands](#commands) • [🤝 Contribute](#contributing)
 
 </div>
 
 ---
 
-## A hunt in Beast
+## What’s new
 
-> “From the results we just saw, what can I back up with evidence? What’s still a guess?”
+| | In this build |
+| --- | --- |
+| **One-command install** | Set up Beast on Linux, macOS or WSL2 in a private Python environment. |
+| **Scope preview** | Review allowed hosts and exclusions before saving a change. Reopening a workspace keeps its rules. |
+| **Findings notebook** | Press **Ctrl+F** to browse findings by severity. Export your evidence separately from the AI’s assessment. |
+| **Optional advisor** | Let a second model offer guidance in agentic mode. Your main model still writes the answer. |
 
-Ask in plain English. Beast works through the question one tool call at a time. You can inspect
-the results in the terminal, ask a follow-up, and save the conversation for tomorrow. Turn on
-**agentic mode** in **Ctrl+S** to review active tool calls before they run.
+## Demo
 
-**You decide what counts as a finding.** Keep your notes and evidence alongside the target,
-then export a report that separates your findings from the model’s interpretation.
+> “Which observations can I back up with evidence? What’s still a guess?”
 
-I built Beast so other bug hunters could use it for free, see how it works and make it their own.
-You can run the whole conversation locally with Ollama. Cloud providers may charge for usage.
+Inspect each tool card as the hunt unfolds. Ask follow-up questions without repeating the context.
+Use `/sessions save` to keep a snapshot and `/sessions resume` to pick it up later.
 
-## What it does
+<img src="Images/hellhound.gif" alt="Beast running a bug bounty session in the terminal" width="100%">
 
-- **Asset & subdomain discovery** — `subfinder`, `crt.sh`, permutation + DNS resolution, ASN expansion.
-- **DNS & HTTP probing** — resolution, live-host detection, `.well-known`, URL probing.
-- **Fingerprinting** — TLS certs, favicon hashes, service identification.
-- **Port & service discovery** — `naabu` port scans, alternate web ports.
-- **Content & parameter discovery** — directory/file enumeration (`ffuf`), hidden-param mining.
-- **Crawling & JavaScript** — `katana`, `gf` pattern triage and JavaScript file analysis with `jsluice`.
-- **Passive OSINT** — Wayback / waymore / OTX / urlscan / VirusTotal, company intel, dorking.
-- **Offensive assistance** — generates payloads, scripts, and PoCs for *your* authorized testing.
-- **Optional agentic mode** — LangGraph manages approval prompts and tool results. Enable it with
-  `/agentic on`. Classic mode is the default and does not prompt before each active tool.
-- **Model providers** — Ollama, NVIDIA NIM, Claude, Gemini and OpenAI.
-- **Findings** — capture evidence, track report status and browse by severity with **Ctrl+F**.
-- **Reports** — export text, JSON, Markdown or HTML for your own review.
+## Architecture
 
----
+One model runs the conversation. It can answer directly or request a registered tool, then review the result before deciding what to do next.
 
-## Install
+```mermaid
+flowchart TD
+    U["Researcher · Terminal"] --> M["Main model"]
+    A["Optional advisor"] -. Guidance .-> M
+    M -->|Tool request| P["Approval when required"]
+    P --> G{"Scope, rules and guards"}
+    G -->|Allowed| T["Registered tools"]
+    G -->|Blocked| B["Refusal"]
+    T -->|Results| M
+    B --> M
+    M -->|Answer| U
+    U --> N["Local findings and reports"]
+    classDef dark fill:#17191d,stroke:#9ca3af,color:#f9fafb
+    classDef red fill:#991b1b,stroke:#f87171,color:#fff
+    classDef light fill:#f3f4f6,stroke:#6b7280,color:#111827
+    class U,T,N dark
+    class M,G red
+    class A,P,B light
+```
+
+- **Classic mode** is the default. The main model works through tool results without per-call approval prompts.
+- **Agentic mode** uses LangGraph. Turn it on with `/agentic on` to review active tool calls. Passive lookups can run without a prompt.
+- **Scope checks apply in both modes.** Beast checks the supplied destinations and program rules, limits calls per host, tracks failures and skips duplicate calls within a turn. External binaries may make multiple requests per call.
+
+## Installation
 
 **Linux, macOS and Windows via WSL2** · Run this in Bash as your regular user. On Windows, use
 your Linux distribution’s terminal. You’ll need Git and either Python 3.11+ with `venv` and
@@ -79,7 +98,8 @@ Use `/setup` to choose a model. The model, provider credentials and external rec
 are separate. For the shorter `beast` and `beast-mcp` commands, put `~/.local/bin` on PATH.
 If those names are taken, use `beast-community` and `beast-community-mcp`.
 
-### Check or update an installation
+<details>
+<summary><strong>Verify, update or remove Beast</strong></summary>
 
 ```bash
 ~/.local/bin/beast-community --version
@@ -96,6 +116,21 @@ credential storage, use `bash install.sh --keyring`. To remove the Python packag
 `~/.local/share/beast-community/venv/bin/python -m pip uninstall beast-community`.
 That keeps the isolated environment, launcher links and your data under `~/.beast-community`.
 
+</details>
+
+<details>
+<summary><strong>Docker installation</strong></summary>
+
+Build the minimal console image from this repository. It includes Python dependencies. External
+recon binaries and local model servers are separate.
+
+```bash
+docker build -t beast-community .
+docker run --rm -it -v beast-community-data:/home/beast/.beast-community beast-community
+```
+
+</details>
+
 <details>
 <summary>Developer install in a project virtual environment</summary>
 
@@ -109,6 +144,9 @@ beast
 
 </details>
 
+<details>
+<summary><strong>Optional external dependencies</strong></summary>
+
 **Recon toolchain** — Beast shells out to standard binaries when they're on your `PATH`; missing
 ones are just reported:
 
@@ -119,20 +157,52 @@ go install github.com/lc/gau/v2/cmd/gau@latest github.com/tomnomnom/gf@latest
 pip install waymore arjun
 ```
 
-### Docker
+</details>
 
-Build the minimal console image from this repository. It includes Python dependencies. External
-recon binaries and local model servers are separate.
+## Quick start
 
-```bash
-docker build -t beast-community .
-docker run --rm -it -v beast-community-data:/home/beast/.beast-community beast-community
+The following uses a reserved example domain. Substitute only hosts you are authorized to test.
+
+```text
+/target example.test
+/scope in: example.test *.example.test out: private.example.test
+/scope confirm
+/status
 ```
 
-### One main model, optional advisor
+> [!IMPORTANT]
+> A new target starts with tools blocked. Review the full preview before confirming.
+> Use host-level entries only. If a program limits testing to specific paths or ports, do not grant broader host permissions.
 
-**The main model chooses tools, interprets results and writes the final answer.** One model is
-enough. There is no separate synthesis step. Open **Ctrl+S** to choose a model or use `/model`
+- **Wildcards** cover subdomains. List the apex separately when authorized. A wildcard exclusion also blocks its apex.
+- **Exclusions** take precedence. A new scope replaces the entire list, including exclusions. Model requests pause while the preview is pending.
+- **Saved rules** persist when you reopen a target. Check them with `/scope`, discard a preview with `/scope cancel`, or remove authorization with `/scope clear` followed by `/scope confirm`.
+
+## Features
+
+| Area | What Beast brings into the terminal |
+| --- | --- |
+| 🌐 **Asset discovery** | Subdomains, DNS records, certificate transparency and ASN data |
+| 🔎 **Web and service mapping** | Live hosts, open ports, TLS certificates, technologies and favicon hashes |
+| 🗂️ **Content and JavaScript** | Crawl results, file and parameter discovery, JavaScript file analysis with `jsluice` |
+| 🕰️ **Public sources** | Archived URLs and results from Wayback, OTX, urlscan and VirusTotal |
+| 📝 **Research notes** | Per-target findings, evidence, severity, report status and opt-in chat snapshots |
+| 📄 **Reporting** | Markdown, HTML, JSON and plain text with separate sections for observations and AI analysis |
+
+### Keyboard shortcuts
+
+| Shortcut | Action | Shortcut | Action |
+| --- | --- | --- | --- |
+| **Ctrl+S** | Model and approval settings | **Ctrl+F** | Browse findings |
+| **Ctrl+P** | Command palette | **Ctrl+Y** | Copy the last tool result |
+| **Esc** | Cancel a turn | **Ctrl+Q** | Quit Beast |
+
+## Model setup
+
+Choose **Ollama** for local inference or connect **NVIDIA NIM**, **Claude**, **Gemini** or **OpenAI**.
+Beast is free. Cloud providers may charge for usage.
+
+**The main model chooses tools, interprets results and writes the final answer.** Open **Ctrl+S** to choose a model or use `/model`
 to inspect your settings. Selecting a general model also sets the advisor default.
 
 | Goal | Console command |
@@ -149,32 +219,36 @@ The main model still writes the response. The advisor may make additional billab
 receive research context. It stays inactive in classic mode. Older `orchestrator` and
 `synthesizer` settings map to `main` and `advisor` respectively.
 
-## Quick start
+## Claude Code
 
-The following uses a reserved example domain. Substitute only hosts you are authorized to test.
+Use Beast from Claude Code through the **Model Context Protocol (MCP)**. Claude handles the conversation, and Beast runs the registered tools locally with the same scope checks.
 
-```text
-/target example.test
-/scope in: example.test *.example.test out: private.example.test
-/scope confirm
-/status
-```
+**Prerequisites** · Python **3.11+** on your `PATH` as `python3`, and the recon binaries for
+full coverage (subfinder, httpx, naabu, dnsx, katana, ffuf, gau, waymore, jsluice, gf, dig).
+The plugin’s `check_tools` reports missing binaries. It never installs them.
 
-A new target starts with tools blocked. Review the replacement preview before confirming.
-While a preview is pending, the console pauses model requests.
-An allowed wildcard covers subdomains only. List the apex separately when authorized.
-Exclusions win. For safety, a wildcard exclusion also blocks its apex.
-Reopening a target preserves saved rules. Check them with `/scope` before resuming, especially
-after an upgrade. Use `/scope cancel` to discard a preview or `/scope clear` followed by
-`/scope confirm` to remove authorization. A new scope replaces the entire list, including exclusions.
-Use host-level entries only. When authorization is restricted to specific paths or ports,
-do not substitute broader host permissions.
+### Install the plugin
 
-Beast checks supplied destinations against the program rules before it dispatches a tool.
-It limits calls per host, tracks failures and skips duplicate calls within a turn. External
-binaries can make multiple requests per call. Check their request rates against program limits.
+1. Download **`beast-plugin-v<version>.zip`** from the [latest GitHub Release](https://github.com/projecthellhound/bounty-hunter/releases) and unzip it.
+2. Run these commands in Claude Code.
+   ```
+   /plugin marketplace add /absolute/path/to/the/unzipped/folder
+   /plugin install beast@beast
+   ```
+   The first run needs network access to build a private environment in the plugin’s data directory.
+   To try it for a single session without installing: `claude --plugin-dir /path/to/unzipped`.
 
-### Keep a local findings notebook
+See the [plugin setup and troubleshooting guide](PLUGIN_SETUP.md) for prerequisites and a tool list.
+
+**Scope approval** · Claude asks you for the program name and the exact in-scope and
+out-of-scope entries (paste them from the program's official scope page), then calls
+`set_scope`. **Until a scope is set, every recon tool refuses.** Out-of-scope targets are
+blocked by the gate even if asked for.
+
+> [!IMPORTANT]
+> Never auto-approve `set_scope`. The server cannot verify permission. Review the program, allowed hosts and exclusions every time.
+
+## Findings and reports
 
 Try this example in the `example.test` workspace. These commands only update local records.
 
@@ -191,7 +265,7 @@ New entries start as `draft`. You can mark them `reported`, `resolved` or `dismi
 them to `draft`. Status changes never submit a report. Evidence entries are text notes.
 Press **Ctrl+F** to browse the current target’s findings and expand a card to review its evidence.
 
-### Console reference
+## Commands
 
 Type `/` or press **Ctrl+P** for commands. Use `/help` for the full list.
 
@@ -223,44 +297,12 @@ limited. Review free text, URLs, stored snapshots and exported files before shar
 
 ---
 
-## Use Beast as a Claude plugin
-
-Prefer to drive Beast from **Claude Code**? Install the `beast` plugin: Claude does the
-thinking and calls Beast's recon tools over MCP, while Beast runs them behind the same
-unconditional scope gate. **Recon only — no exploitation — and recon runs locally on your
-machine.**
-
-**Prerequisites:** Python **3.11+** on your `PATH` as `python3`, and the recon binaries for
-full coverage (subfinder, httpx, naabu, dnsx, katana, ffuf, gau, waymore, jsluice, gf, dig).
-The plugin's `check_tools` reports what's missing; it never installs anything for you.
-
-**Install:**
-
-1. Download **`beast-plugin-v<version>.zip`** from the [latest GitHub Release](https://github.com/projecthellhound/bounty-hunter/releases) and unzip it.
-2. In Claude Code:
-   ```
-   /plugin marketplace add /absolute/path/to/the/unzipped/folder
-   /plugin install beast@beast
-   ```
-   First run builds a private virtualenv under the plugin's data dir (one-time; needs network).
-   To try it for a single session without installing: `claude --plugin-dir /path/to/unzipped`.
-
-**Full step-by-step, prerequisites, tool list, and troubleshooting: [PLUGIN_SETUP.md](PLUGIN_SETUP.md).**
-
-**How scope works:** Claude asks you for the program name and the exact in-scope and
-out-of-scope entries (paste them from the program's official scope page), then calls
-`set_scope`. **Until a scope is set, every recon tool refuses.** Out-of-scope targets are
-blocked by the gate even if asked for.
-
-> **Never auto-allow the `set_scope` tool.** Approving `set_scope` is how *you* authorize
-> what Beast may touch — review the program and the in/out scope every time. The server
-> cannot verify authorization; **your approval is the authorization.**
-
----
-
 ## Contributing
 
-What would make your next hunt easier? Open an issue, share an idea or send a pull request.
+I built Beast so other bug hunters could use it for free, see how it works and make it their own.
+
+What would make your next hunt easier? [Join our Discord](https://discord.gg/f67Mzsp5a),
+[open an issue](https://github.com/projecthellhound/bounty-hunter/issues) or send a pull request.
 We welcome everything from a clearer error message to a whole new interface.
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). Run
@@ -303,3 +345,9 @@ Enterprise uses separate orchestration and report-writing roles.
 ## License
 
 [GNU AGPL-3.0-or-later](LICENSE) · Copyright (C) 2026 Sree Danush S
+
+<div align="center">
+
+[Project Hellhound](https://hellhound.triopsecurity.com) • [Discord](https://discord.gg/f67Mzsp5a) • [↑ Back to top](#beast--ai-bug-bounty-hunter)
+
+</div>
