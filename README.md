@@ -365,7 +365,7 @@ Enterprise uses separate orchestration and report-writing roles.
 
 **Beast is owned and developed by Project Hellhound.**
 
-<a href="https://hellhound.triopsecurity.com"><img src="Images/project-hellhound.png" width="200" alt="Project Hellhound"></a>
+<a href="https://hellhound.triopsecurity.com"><img src="Images/project-hellhound.png" width="100%" alt="Project Hellhound"></a>
 
 [![Visit hellhound.triopsecurity.com](https://img.shields.io/badge/Visit-hellhound.triopsecurity.com-cb1628?style=for-the-badge)](https://hellhound.triopsecurity.com)
 
