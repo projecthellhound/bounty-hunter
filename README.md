@@ -1,33 +1,40 @@
 <div align="center">
 
-<a href="https://hellhound.triopsecurity.com"><img src="Images/project-hellhound.png" width="460" alt="Project Hellhound"></a>
+<img src="Images/hellhound.gif" alt="Beast — Bounty Hunter" width="400">
 
 # Beast — AI Bug Bounty Hunter
 
-### Free, open-source agentic AI for bug hunting
+### A free, open-source AI agent for bug hunting in your terminal
 
-Ask a question in your terminal. Watch Beast choose tools, interpret the results and explain what the evidence supports.
-
-**27 registered tools** &nbsp; • &nbsp; **5 model providers** &nbsp; • &nbsp; **4 report formats**
-
+[![Python 3.11 or newer](https://img.shields.io/badge/Python-3.11%2B-007ec6)](#installation)
+[![License](https://img.shields.io/badge/License-AGPL--3.0%2B-97ca00)](LICENSE)
+[![Edition](https://img.shields.io/badge/Edition-Community-d73a49)](#contributing)
+[![Claude Code plugin](https://img.shields.io/badge/MCP-Claude_Code-8b1995)](#claude-code)
+[![Version](https://img.shields.io/badge/Version-1.0.0-fe7d37)](setup.py)
+[![Registered tools](https://img.shields.io/badge/Tools-27-4c1)](#features)
+[![Model providers](https://img.shields.io/badge/Model_Providers-5-8b1995)](#model-setup)
+<br>
 [![CI](https://github.com/projecthellhound/bounty-hunter/actions/workflows/ci.yml/badge.svg)](https://github.com/projecthellhound/bounty-hunter/actions/workflows/ci.yml)
-[![Python 3.11 or newer](https://img.shields.io/badge/Python-3.11%2B-b91c1c?style=flat-square&logo=python&logoColor=white&labelColor=202124)](#installation)
-[![Claude Code plugin](https://img.shields.io/badge/Claude_Code-MCP-b91c1c?style=flat-square&labelColor=202124)](#claude-code)
-[![License](https://img.shields.io/badge/License-AGPL--3.0%2B-b91c1c?style=flat-square&labelColor=202124)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/projecthellhound/bounty-hunter?style=social)](https://github.com/projecthellhound/bounty-hunter/stargazers)
 
-Built by **Project Hellhound** for the bug bounty community
+**Ask Beast a question about your target. It chooses tools, reviews the results and shows you the evidence behind each answer.**
 
-[![Website](https://img.shields.io/badge/Website-hellhound.triopsecurity.com-b91c1c?style=for-the-badge&labelColor=202124)](https://hellhound.triopsecurity.com)
-[![Join our Discord](https://img.shields.io/badge/Join_our_Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/f67Mzsp5a)
-[![GitHub](https://img.shields.io/badge/GitHub-202124?style=for-the-badge&logo=github&logoColor=white)](https://github.com/projecthellhound)
+**Owned & developed by [Project Hellhound](https://hellhound.triopsecurity.com)**
 
-[🚀 Install](#installation) • [🎬 Demo](#demo) • [🏗️ Architecture](#architecture) • [🧰 Features](#features) • [🤖 Models](#model-setup) • [⌨️ Commands](#commands) • [🤝 Contribute](#contributing)
+[📋 What's New](#whats-new) • [🏗️ Architecture](#architecture) • [🚀 Installation](#installation) • [🛠️ Features](#features) • [🤖 Models](#model-setup) • [⌨️ Commands](#commands) • [🤝 Contribute](#contributing)
+
+---
+
+## Follow Our Social Accounts
+
+[![Join our Discord](https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/f67Mzsp5a)
+[![Follow Project Hellhound on GitHub](https://img.shields.io/badge/GitHub-Follow_Us-0969da?style=for-the-badge&logo=github&logoColor=white)](https://github.com/projecthellhound)
 
 </div>
 
 ---
 
-## What’s new
+## What's New
 
 | | In this build |
 | --- | --- |
@@ -36,14 +43,12 @@ Built by **Project Hellhound** for the bug bounty community
 | **Findings notebook** | Press **Ctrl+F** to browse findings by severity. Export your evidence separately from the AI’s assessment. |
 | **Optional advisor** | Let a second model offer guidance in agentic mode. Your main model still writes the answer. |
 
-## Demo
+## Example
 
 > “Which observations can I back up with evidence? What’s still a guess?”
 
 Inspect each tool card as the hunt unfolds. Ask follow-up questions without repeating the context.
 Use `/sessions save` to keep a snapshot and `/sessions resume` to pick it up later.
-
-<img src="Images/hellhound.gif" alt="Beast running a bug bounty session in the terminal" width="100%">
 
 ## Architecture
 
@@ -346,8 +351,26 @@ Enterprise uses separate orchestration and report-writing roles.
 
 [GNU AGPL-3.0-or-later](LICENSE) · Copyright (C) 2026 Sree Danush S
 
+---
+
+## Author
+
+**L4ZZ3RJ0D** · [l4zz3rj0d.github.io](https://l4zz3rj0d.github.io/) | [Beast](https://github.com/projecthellhound/bounty-hunter)
+
+---
+
+## Owned & Developed By
+
 <div align="center">
 
-[Project Hellhound](https://hellhound.triopsecurity.com) • [Discord](https://discord.gg/f67Mzsp5a) • [↑ Back to top](#beast--ai-bug-bounty-hunter)
+**Beast is owned and developed by Project Hellhound.**
+
+<a href="https://hellhound.triopsecurity.com"><img src="Images/project-hellhound.png" width="200" alt="Project Hellhound"></a>
+
+[![Visit hellhound.triopsecurity.com](https://img.shields.io/badge/Visit-hellhound.triopsecurity.com-cb1628?style=for-the-badge)](https://hellhound.triopsecurity.com)
 
 </div>
+
+---
+
+<p align="center"><a href="#beast--ai-bug-bounty-hunter">↑ Back to top</a></p>
