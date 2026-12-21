@@ -84,7 +84,7 @@ def _execute_katana(args: Dict[str, Any], target: Target, emit: Any) -> Dict[str
         }
 
     binary = get_binary_path("katana") or "katana"
-    cmd = [binary, "-u", url, "-d", str(depth), "-silent", "-jsonl", "-timeout", "15", "-no-color"]
+    cmd = [binary, "-dr", "-fs", "fqdn", "-u", url, "-d", str(depth), "-silent", "-jsonl", "-timeout", "15", "-no-color"]
     if js_crawl:
         cmd.append("-jc")
     if known_files:

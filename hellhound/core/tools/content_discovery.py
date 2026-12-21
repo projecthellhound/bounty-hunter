@@ -56,23 +56,12 @@ _FFUF_LIVE_HIT_RE = re.compile(r'^(\S+)\s+\[Status:\s*(\d+),\s*Size:\s*(\d+)')
 
 
 def _resolve_fuzz_rate_limit(args: Dict[str, Any]) -> int:
-    """
-    Resolves the requests/sec cap for a fuzzing run: an explicit per-call
-    `rate_limit` arg wins, otherwise falls back to the configured
-    `fuzz_rate_limit` default (see ai_utils.load_config). 0 or a negative
-    value means "uncapped" -- the caller asked to skip the throttle (e.g.
-    a disposable CTF/lab box where speed matters more than stealth).
-    """
-    explicit = args.get("rate_limit")
-    if explicit is not None:
-        try:
-            return int(explicit)
-        except (TypeError, ValueError):
-            pass
+    """User and model settings may only reduce the default cap."""
     try:
-        return int(load_config().get("fuzz_rate_limit", 150) or 0)
-    except (TypeError, ValueError):
-        return 150
+        configured = max(1, min(4, int(load_config().get("fuzz_rate_limit", 4))))
+        return max(1, min(configured, int(args.get("rate_limit", configured))))
+    except (TypeError, ValueError, OverflowError):
+        return 1
 
 
 def _is_soft_404_hit(hit_status: int, hit_length: int, baseline: Optional[Dict[str, Any]]) -> bool:

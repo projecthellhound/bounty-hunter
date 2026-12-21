@@ -1,0 +1,9 @@
+*
+!setup.py
+!requirements.txt
+!README.md
+!LICENSE
+!hellhound/
+!hellhound/**
+**/__pycache__/
+**/*.pyc

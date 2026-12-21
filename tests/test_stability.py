@@ -1,0 +1,284 @@
+"""Offline release checks. All state lives under the temporary test directory."""
+
+import ast
+import json
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from hellhound.core import ai_utils, commands, tasks
+from hellhound.core.agent import Agent
+from hellhound.core.dispatch import RECON_TOOLS, ToolSpec
+from hellhound.core.scope import ScopeRules, is_in_scope
+from hellhound.core.tui_complete import compute_suggestions
+
+
+@pytest.fixture(autouse=True)
+def workspace(tmp_path, monkeypatch):
+    monkeypatch.setattr(ai_utils, "CONFIG_DIR", tmp_path / "data")
+    monkeypatch.setattr(ai_utils, "CONFIG_FILE", tmp_path / "data/config.json")
+    monkeypatch.chdir(tmp_path)
+
+
+def run(cmd, ctx):
+    return commands.dispatch(cmd, ctx)["response"]
+
+
+def test_scope_is_explicit_and_persisted():
+    ctx = {}
+    run("/target example.test", ctx)
+    current = lambda: tasks.create_or_load_target(ctx["target"]).scope_rules
+    assert not is_in_scope("example.test", None)[0]
+    run("/scope in: *.example.test out: private.example.test", ctx)
+    assert not current().in_scope
+    assert "cancel" in run("hello", ctx)
+    run("/scope confirm", ctx)
+    run("/target example.test", ctx)
+    assert current().out_scope == ["private.example.test"]
+    assert not is_in_scope("private.example.test", current())[0]
+    assert not is_in_scope("example.test", current())[0]
+    assert is_in_scope("www.example.test", current())[0]
+    run("/scope clear", ctx)
+    run("/scope cancel", ctx)
+    run("/scope confirm", ctx)
+    assert current().in_scope
+    run("/scope in: *.com", ctx)
+    assert "No matching" in run("/scope confirm", ctx)
+    run("/scope clear", ctx)
+    run("/scope confirm", ctx)
+    assert not current().in_scope
+
+
+def test_history_and_scope_isolation():
+    ctx = {}
+    run("/target example.test", ctx)
+    agent = Agent(tasks.create_or_load_target(ctx["target"]))
+    agent.history = [{"role": "user", "content": "hello"}]
+    agent.set_target("example.test")
+    assert agent.history
+    run("/scope example.test", ctx)
+    run("/target other.test", ctx)
+    agent.set_target(ctx["target"])
+    assert not agent.history
+    run("/scope confirm", ctx)
+    assert not tasks.create_or_load_target(ctx["target"]).scope_rules.in_scope
+
+
+def test_guard_and_dedup(monkeypatch):
+    t = tasks.create_or_load_target("example.test")
+    a = Agent(t)
+    executor = Mock(return_value={"error": "failed"})
+    monkeypatch.setitem(RECON_TOOLS, "stub", ToolSpec("stub", "", {}, executor))
+    monkeypatch.setattr(a.guard._limiter, "wait", Mock())
+    assert a.execute_tool("stub", {}, None)["blocked"]
+    t.scope_rules = ScopeRules(in_scope=["example.test"], out_scope=["bad.example.test"])
+    assert a.execute_tool("unknown", {}, None)["blocked"]
+    for key in ("url", "urls", "js_urls", "hosts", "candidates", "domains"):
+        args = {"target": "example.test", key: ["example.test", "bad.example.test"]}
+        assert a.execute_tool("stub", args, None)["blocked"]
+    assert not executor.called
+    for i in range(5):
+        assert a.execute_tool("stub", {"i": i}, None)["error"] == "failed"
+        if i == 0:
+            assert a.execute_tool("stub", {"i": i}, None)["skipped"]
+    assert a.execute_tool("stub", {"i": 6}, None)["blocked"]
+    assert executor.call_count == 5
+
+
+def test_exports_sessions_and_deletion():
+    ctx = {"history": [{"role": "assistant", "content": "<script>unsafe</script> token=sample-secret"}]}
+    run("/target example.test", ctx)
+    run("/scope example.test out: private.example.test", ctx)
+    run("/scope confirm", ctx)
+    run("/sessions save", ctx)
+    ctx["history"] = commands.dispatch("/sessions resume", ctx)["history"]
+    for fmt in ("json", "md", "html", "text"):
+        path = Path("test." + fmt)
+        assert "Wrote" in run(f"/export {fmt} {path}", ctx)
+        assert "sample-secret" not in path.read_text()
+        assert path.stat().st_mode & 0o777 == 0o600
+        assert "already exists" in run(f"/export {fmt} {path}", ctx)
+    assert "<script>" not in Path("test.html").read_text()
+    assert json.loads(Path("test.json").read_text())["scope_rules"]["out_scope"]
+    run("/scope import test.json", ctx)
+    assert "Saved scope" in run("/scope confirm", ctx)
+    run("/delete confirm other.test", ctx)
+    assert tasks.list_targets()
+    run("/delete confirm example.test", ctx)
+    assert not tasks.list_targets()
+
+
+def test_credentials_and_advisor(monkeypatch):
+    assert "dummy-secret" not in run("/apikey openai dummy-secret", {})
+    assert ai_utils.CONFIG_FILE.stat().st_mode & 0o777 == 0o600
+    run("/model advisor anthropic example", {})
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(ai_utils, "call_ai", Mock(side_effect=AssertionError))
+    assert "No key" in ai_utils.ask_neural_core("hello", role="synthesizer")
+    monkeypatch.setattr(commands, "list_available_models", lambda: [])
+    result = run("/model", {})
+    assert "advisor" in result and "inactive" in result and "dummy-secret" not in result
+    assert compute_suggestions("/stat")[0][0] == "/status "
+
+
+def test_registered_http_requests_reject_automatic_redirects():
+    for path in (Path(tasks.__file__).parent / "tools").glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Call) and ast.unparse(node.func) in (
+                "requests.get",
+                "requests.post",
+            ):
+                assert any(
+                    k.arg == "allow_redirects" and ast.literal_eval(k.value) is False
+                    for k in node.keywords
+                ), (path.name, node.lineno)
+
+
+def test_keyring_only(monkeypatch):
+    import sys
+
+    backend = Mock()
+    monkeypatch.setitem(sys.modules, "keyring", backend)
+    commands._cmd_apikey(["openai", "fake-secret"], {}, None, keyring=True)
+    backend.set_password.assert_called_once_with("beast-community", "openai", "fake-secret")
+    assert "fake-secret" not in ai_utils.CONFIG_FILE.read_text()
+    assert ai_utils.load_config()["keyring_providers"] == ["openai"]
+    backend.get_password.return_value = "fake-secret"
+    monkeypatch.setattr(ai_utils, "call_ai", Mock(return_value="done"))
+    assert ai_utils.ask_neural_core("hi") == "done"
+    assert ai_utils.call_ai.call_args.kwargs["api_key"] == "fake-secret"
+    assert "fake-secret" not in run("/usage", {})
+
+
+def test_unreadable_state_is_preserved():
+    path = Path(tasks.get_target_path("example.test"))
+    path.write_text("truncated")
+    assert "failed" in run("/target example.test", {})
+    assert path.read_text() == "truncated"
+
+
+def test_modal_and_target_flow(monkeypatch):
+    import asyncio
+    from textual.widgets import Input
+    from hellhound.core import tui
+    from hellhound.core import agent as agent_module
+
+    monkeypatch.setattr(tui, "_ai_readiness", lambda: [])
+    monkeypatch.setattr(agent_module, "_AGENT", None)
+    monkeypatch.setattr(agent_module, "ask_neural_core", lambda **kw: "Local answer")
+
+    async def exercise():
+        app = tui.HellhoundApp()
+        async with app.run_test(size=(120, 42)) as pilot:
+            await pilot.pause()
+            prompt = app.query_one("#prompt", tui.PromptArea)
+
+            async def submit(line):
+                prompt.value = line
+                await pilot.press("enter")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+            await submit("/setup")
+            app.screen.query_one("#setup-model", Input).value = "local-test"
+            await pilot.click("#setup-save")
+            await pilot.pause()
+            assert ai_utils.load_config()["orchestrator_model"] == "local-test"
+            await submit("/apikey openai")
+            field = app.screen.query_one(Input)
+            assert field.password
+            field.value = "fake-private"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert ai_utils.load_config()["api_keys"]["openai"] == "fake-private"
+            await submit("/model set-key nvidia other-secret")
+            assert not any("secret" in line or "private" in line for line in app._input_history)
+            await submit("/target example.test")
+            await submit("/scope in: example.test out: bad.example.test")
+            assert not app._agent.target.scope_rules.in_scope
+            await submit("/scope confirm")
+            assert app._agent.target.scope_rules.in_scope == ["example.test"]
+            await submit("/findings add low Example note")
+            await submit("/findings add high Second issue")
+            await submit("/findings evidence 1 Private text")
+            assert not any("Private text" in entry for entry in app._input_history)
+            await pilot.press("ctrl+f")
+            await pilot.pause()
+            assert isinstance(app.screen, tui.FindingsScreen)
+            cards = list(app.screen.query(tui.FindingCard))
+            assert len(cards) == 2
+            assert "#2" in str(cards[0].title)
+            await pilot.press("escape")
+            await pilot.pause()
+            await submit("First question")
+            await submit("/status")
+            await submit("Follow-up question")
+            assert len(app._agent.history) == 4
+            await submit("/target example.test")
+            assert app._agent.target.scope_rules.out_scope == ["bad.example.test"]
+            assert len(app._agent.history) == 4
+
+    asyncio.run(exercise())
+
+
+def test_damaged_config_never_disables_approvals(monkeypatch):
+    ai_utils.CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ai_utils.CONFIG_FILE.write_text('{"agentic_graph":true,')
+    agent = Agent(tasks.create_or_load_target("example.test"))
+    monkeypatch.setattr("hellhound.core.agent.ask_neural_core", Mock(side_effect=AssertionError))
+    assert "unreadable" in agent.handle_message("hello")
+    assert "unreadable" in run("/doctor", {})
+    assert "No key saved" in run("/apikey openai dummy", {})
+    assert ai_utils.CONFIG_FILE.read_text() == '{"agentic_graph":true,'
+
+
+def test_scope_change_invalidates_pending_confirmation():
+    ctx = {}
+    run("/target example.test", ctx)
+    run("/scope example.test", ctx)
+    t = tasks.create_or_load_target(ctx["target"])
+    t.scope_rules.out_scope = ["private.example.test"]
+    tasks.save_target(t)
+    assert "No matching" in run("/scope confirm", ctx)
+    assert not tasks.create_or_load_target(ctx["target"]).scope_rules.in_scope
+
+
+def test_advisor_inactive_without_agentic_mode(monkeypatch):
+    calls = []
+
+    def reply(**kwargs):
+        calls.append(kwargs["role"])
+        return "answer"
+
+    monkeypatch.setattr("hellhound.core.agent.ask_neural_core", reply)
+    ai_utils.save_config({"advisor_enabled": True, "agentic_graph": False})
+    agent = Agent(tasks.create_or_load_target("example.test"))
+    assert agent.handle_message("hello") == "answer"
+    assert calls == ["orchestrator"]
+
+
+def test_researcher_findings_and_reports():
+    ctx = {}
+    assert "Choose /target" in run("/findings", ctx)
+    run("/target example.test", ctx)
+    assert "#1" in run('/findings add low "Outdated email"', ctx)
+    assert "#2" in run("/findings add medium Other issue", ctx)
+    assert "Unknown" in run("/findings status 0 reported", ctx)
+    assert "Choose" in run("/findings status 1 fake", ctx)
+    run('/findings evidence 1 "Screenshot <script> token=fake-secret"', ctx)
+    run("/findings status 1 reported", ctx)
+    run("/target other.test", ctx)
+    assert "No findings" in run("/findings", ctx)
+    run("/target example.test", ctx)
+    assert "#1 · low · reported — Outdated email" in run("/findings", ctx)
+    for fmt in ("json", "text", "html", "md"):
+        run(f"/export {fmt} sample.{fmt}", ctx)
+        content = Path(f"sample.{fmt}").read_text()
+        assert "Screenshot" in content and "Outdated email" in content
+        assert "fake-secret" not in content
+    assert "&lt;script&gt;" in Path("sample.html").read_text()
+    data = json.loads(Path("sample.json").read_text())
+    assert data["findings"][0]["status"] == "reported"
+    assert data["findings"][1]["status"] == "draft"
+    assert data["analysis"] == ""

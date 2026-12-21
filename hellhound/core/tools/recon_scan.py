@@ -193,6 +193,8 @@ def _execute_resolve_candidates(args: Dict[str, Any], target: Target, emit: Any)
     else:
         cand_list = target.state.get("subdomains", [target.name])
 
+    if any(not is_in_scope(c, target.scope_rules)[0] for c in cand_list):
+        return {"error": "Unapproved DNS candidate", "blocked": True}
     cleaned = []
     for c in cand_list:
         if c.startswith(("http://", "https://")):
@@ -391,7 +393,7 @@ def _probe_host_live(host: str, headers: Dict[str, str], timeout: int = 6) -> Op
         schemes = [f"https://{host}", f"http://{host}"]
     for u in schemes:
         try:
-            r = requests.get(u, timeout=timeout, verify=False, allow_redirects=True, headers=headers)
+            r = requests.get(u, timeout=timeout, verify=False, allow_redirects=False, headers=headers)
             m = _HTTPX_TITLE_RE.search(r.text or "")
             server = r.headers.get("Server", "")
             return {

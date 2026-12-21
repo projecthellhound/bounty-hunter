@@ -2,7 +2,8 @@
 
 Beast is **open and community-driven** — contributions are welcome and wanted. This is the edition
 the community owns and grows. Today it runs reconnaissance and assists with authorized testing;
-where it goes next is up to you.
+where it goes next is up to you. **Features that match or surpass Enterprise are welcome.**
+There is no commercial feature ceiling. Bring original work that respects authorization and the safety rules below.
 
 ## What you can build
 

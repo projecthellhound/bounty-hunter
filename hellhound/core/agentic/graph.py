@@ -26,7 +26,7 @@ from langgraph.types import interrupt
 from hellhound.core.agentic.schemas import ApprovalRequest, ToolCall, ToolResult
 
 # Active tools send traffic to the target and need operator approval. Passive/OSINT
-# enumeration (third-party sources, DNS, local processing) does not — it mirrors the
+# enumeration (selected third-party sources and local processing) does not — it mirrors the
 # agent's own _PASSIVE_SEED_TOOLS classification, imported lazily to avoid a cycle.
 def _passive_tools() -> frozenset:
     from hellhound.core.agent import _PASSIVE_SEED_TOOLS
@@ -127,7 +127,7 @@ class ReconGraph:
             )
             # Pauses the graph; the resume value ("allow"/"deny") comes from the operator.
             answer = interrupt(req.model_dump())
-            decisions[sig] = "allow" if str(answer).lower().startswith("allow") else "deny"
+            decisions[sig] = "allow" if str(answer).lower() == "allow" else "deny"
         return {"decisions": decisions}
 
     def _execute(self, state: GraphState) -> Dict[str, Any]:
@@ -138,7 +138,7 @@ class ReconGraph:
         emit = self.agent_emit
         for call in state.get("calls") or []:
             tool, args = call.get("tool", ""), (call.get("args") or {})
-            if tool not in passive and decisions.get(_sig(call)) == "deny":
+            if tool not in passive and decisions.get(_sig(call)) != "allow":
                 tr = ToolResult(tool=tool, ok=False, blocked=True,
                                 error="operator denied approval", data={"blocked": True})
             else:
@@ -224,7 +224,7 @@ class ReconGraph:
             if on_approval is not None:
                 try:
                     self._emit_status(f"awaiting approval · {req.get('tool', '?')}")
-                    decision = "allow" if str(on_approval(req)).lower().startswith("allow") else "deny"
+                    decision = "allow" if str(on_approval(req)).lower() == "allow" else "deny"
                 except Exception:  # noqa: BLE001 — a broken resolver must fail closed
                     decision = "deny"
             result = self._graph.invoke(Command(resume=decision), cfg)

@@ -19,7 +19,6 @@ palette) and dispatch() (slash commands + plain-language routing to the agent).
 The Enterprise command surface (programs, findings, reports, hunt/autopilot,
 integrations) is intentionally not here — this edition is recon-only.
 """
-import json
 import os
 import shlex
 from dataclasses import dataclass, field
@@ -27,7 +26,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 from hellhound.core.ai_utils import get_default_model, list_available_models, load_config, save_config
 from hellhound.core.emit import PlainEmit
-from hellhound.core.tasks import create_or_load_target, extract_raw_host, save_target, set_scope
+from hellhound.core.tasks import create_or_load_target
+from hellhound.core import local
 
 
 @dataclass
@@ -91,54 +91,11 @@ def _cmd_help(args, ctx, emit) -> Dict[str, Any]:
             "\n\nAnything else is a natural-language recon request."}
 
 
-def _cmd_target(args, ctx, emit) -> Dict[str, Any]:
-    if not args:
-        return {"response": "usage: /target <host-or-domain>"}
-    host = args[0].strip().lstrip("*.")
-    t = create_or_load_target(host)
-    t.host = extract_raw_host(host) or host
-    t = set_scope(t, "")
-    save_target(t)
-    ctx["target"] = t.name
-    return {"response": f"active target: {t.host}  (scope: {', '.join(t.scope_rules.in_scope)})"}
-
-
-def _cmd_scope(args, ctx, emit) -> Dict[str, Any]:
-    name = ctx.get("target")
-    if not name or name == "default":
-        return {"response": "set a target first: /target example.com"}
-    t = create_or_load_target(name)
-    set_scope(t, " ".join(args))
-    return {"response": f"scope: {', '.join(t.scope_rules.in_scope)}"}
-
-
 def _cmd_show(args, ctx, emit) -> Dict[str, Any]:
     name = ctx.get("target")
     if not name or name == "default":
         return {"response": "set a target first: /target example.com"}
     return {"response": _summarize_state(create_or_load_target(name))}
-
-
-def _cmd_export(args, ctx, emit) -> Dict[str, Any]:
-    name = ctx.get("target")
-    if not name or name == "default":
-        return {"response": "set a target first: /target example.com"}
-    t = create_or_load_target(name)
-    fmt = (args[0] if args else "text").lower()
-    path = args[1] if len(args) > 1 else None
-    base = extract_raw_host(t.name) or t.name
-    if fmt == "json":
-        path = path or f"{base}.recon.json"
-        data = {"target": t.host or t.name,
-                "scope": t.scope_rules.in_scope if t.scope_rules else [],
-                "state": t.state or {}}
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, default=str)
-    else:
-        path = path or f"{base}.recon.txt"
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(_summarize_state(t) + "\n")
-    return {"response": f"wrote {fmt} → {os.path.abspath(path)}"}
 
 
 # ------------------------------------------------------------ LLM providers
@@ -150,13 +107,13 @@ def _cmd_export(args, ctx, emit) -> Dict[str, Any]:
 # then die on "Ollama returned status 404" on the next message.
 _LLM_PROVIDERS = ("ollama", "nvidia", "openai", "anthropic", "gemini")
 _TIERS = ("orchestrator", "synthesizer")
-_TIER_ALIASES = {"orch": "orchestrator", "synth": "synthesizer"}
+_TIER_ALIASES = {"main": "orchestrator", "advisor": "synthesizer", "orch": "orchestrator", "synth": "synthesizer"}
 _PROVIDER_ENV = {"nvidia": "NVIDIA_API_KEY", "openai": "OPENAI_API_KEY",
                  "gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
 
 
-def _mask_key(key: str) -> str:
-    return f"{key[:8]}…{key[-4:]}" if len(key) > 16 else f"{key[:4]}…"
+def _label(tier):
+    return "advisor" if tier == "synthesizer" else "main"
 
 
 def _has_key(cfg: Dict[str, Any], provider: str) -> bool:
@@ -165,7 +122,7 @@ def _has_key(cfg: Dict[str, Any], provider: str) -> bool:
     if provider == "ollama":
         return True
     keys = cfg.get("api_keys") if isinstance(cfg.get("api_keys"), dict) else {}
-    if keys.get(provider):
+    if keys.get(provider) or provider in cfg.get("keyring_providers", []):
         return True
     if os.environ.get(_PROVIDER_ENV.get(provider, ""), ""):
         return True
@@ -187,7 +144,7 @@ def _is_fresh_config(cfg: Dict[str, Any]) -> bool:
     Call this BEFORE inserting the new key into api_keys — an empty api_keys is
     the signal, and the caller mutates it."""
     keys = cfg.get("api_keys") if isinstance(cfg.get("api_keys"), dict) else {}
-    if keys:
+    if keys or cfg.get("keyring_providers") or cfg.get("main_configured"):
         return False
     legacy = str(cfg.get("api_key") or "").strip().lower()
     return legacy in ("", "ollama")
@@ -203,6 +160,8 @@ def _apply_provider(cfg: Dict[str, Any], provider: str, model: Optional[str],
         cfg[f"{tier}_provider"] = provider
         cfg[f"{tier}_model"] = resolved
     if set(tiers) == set(_TIERS):
+        if cfg.get("ai_provider") != provider:
+            cfg.pop("api_key", None)
         cfg["ai_provider"] = provider
         cfg["ai_model"] = resolved
     return resolved
@@ -249,7 +208,7 @@ def _catalog_lines(cfg: Dict[str, Any]) -> List[str]:
         models = []
     for m in models:
         prov, name = m.get("provider", ""), m.get("name", "")
-        used = [t for t, (p, mod) in tier_now.items() if p == prov and (mod == name or not mod)]
+        used = [_label(t) for t, (p, mod) in tier_now.items() if p == prov and mod == name and (t == "orchestrator" or (cfg.get("agentic_graph") and cfg.get("advisor_enabled")))]
         tag = f"   ← {', '.join(used)}" if used else ""
         out.append(f"  [{prov.upper():<9}] {name}{tag}")
     return out
@@ -261,21 +220,23 @@ def _model_summary(cfg: Dict[str, Any]) -> str:
         prov = str(cfg.get(f"{tier}_provider") or cfg.get("ai_provider") or "ollama")
         mod = cfg.get(f"{tier}_model") or cfg.get("ai_model") or "(default)"
         flag = "" if _has_key(cfg, prov.lower()) else "   ← no API key set"
-        lines.append(f"  {tier:<13} {prov} / {mod}{flag}")
+        if tier == "synthesizer" and not (cfg.get("agentic_graph") and cfg.get("advisor_enabled")):
+            flag = "   (inactive)"
+        lines.append(f"  {_label(tier):<13} {prov} / {mod}{flag}")
     keys = cfg.get("api_keys") if isinstance(cfg.get("api_keys"), dict) else {}
-    stored = ", ".join(sorted(keys)) if keys else "(none)"
+    stored = ", ".join(sorted(set(keys) | set(cfg.get("keyring_providers", [])))) or "(none)"
 
     catalog = _catalog_lines(cfg)
-    catalog_block = ("\n\navailable models (pick any — one key unlocks every id a provider serves):\n"
+    catalog_block = ("\n\nModel suggestions (access depends on your provider)\n"
                      + "\n".join(catalog)) if catalog else (
-        "\n\nno local Ollama models or cloud keys yet — add one with `/apikey <provider> <key>`")
+        "\n\nno local Ollama models or cloud keys yet — add one with `/apikey <provider>`")
 
     return ("AI routing\n" + "\n".join(lines) + f"\n  keys stored   {stored}"
             + catalog_block
-            + "\n\nusage: /model <provider> [model]           — switch both tiers\n"
-            "       /model <orchestrator|synthesizer> <provider> [model]\n"
+            + "\n\nusage: /model <provider> [model]           — set the main model and advisor default\n"
+            "       /model <main|advisor> <provider> [model]\n"
             "       /model <model-id>                    — provider inferred from the id\n"
-            "       /model set-key <provider> <key>      — same as /apikey\n"
+            "       /model set-key <provider>      — same as /apikey\n"
             f"providers: {', '.join(_LLM_PROVIDERS)}")
 
 
@@ -313,29 +274,46 @@ def _cmd_model(args, ctx, emit) -> Dict[str, Any]:
         provider, model = detected, rest[0]
 
     model = _apply_provider(cfg, provider, model, tiers)
-    save_config(cfg)
+    if not save_config(cfg):
+        return {"response": "Could not save model settings."}
 
-    scope = "orchestrator + synthesizer" if len(tiers) == 2 else tiers[0]
+    scope = "main model and advisor default" if len(tiers) == 2 else _label(tiers[0])
     out = f"{scope} → {provider} / {model}"
     if not _has_key(cfg, provider):
         out += (f"\n[!] no {provider} API key stored yet — run "
-                f"`/apikey {provider} <key>` or export {_PROVIDER_ENV.get(provider, 'the key')}")
+                f"`/apikey {provider}` or export {_PROVIDER_ENV.get(provider, 'the key')}")
     return {"response": out}
 
 
-def _cmd_apikey(args, ctx, emit) -> Dict[str, Any]:
+def _cmd_apikey(args, ctx, emit, *, keyring=False) -> Dict[str, Any]:
     if len(args) < 2:
         cloud = ", ".join(p for p in _LLM_PROVIDERS if p != "ollama")
-        return {"response": f"usage: /apikey <provider> <key>  (providers: {cloud})"}
+        return {"response": f"usage: /apikey <provider>  (providers: {cloud})"}
 
     provider = args[0].lower().strip()
     key = args[1]
-    if provider not in _LLM_PROVIDERS:
-        return {"response": f"unknown provider '{args[0]}' — use: {', '.join(_LLM_PROVIDERS)}"}
+    if provider not in _PROVIDER_ENV or not key.strip():
+        return {"response": "Use a supported cloud provider and a nonempty key."}
 
     cfg = load_config()
+    if cfg.get("_config_error"):
+        return {"response": "Configuration unreadable. No key saved."}
     fresh = _is_fresh_config(cfg)  # check BEFORE we populate api_keys below
-    cfg.setdefault("api_keys", {})[provider] = key
+    providers = set(cfg.get("keyring_providers", []))
+    if keyring:
+        try:
+            from keyring import set_password
+            set_password("beast-community", provider, key)
+        except Exception:
+            return {"response": "Keyring unavailable. Install the keyring extra and unlock your OS keyring."}
+        providers.add(provider)
+        cfg.setdefault("api_keys", {}).pop(provider, None)
+    else:
+        providers.discard(provider)
+        cfg.setdefault("api_keys", {})[provider] = key
+    if cfg.get("ai_provider") == provider:
+        cfg.pop("api_key", None)
+    cfg["keyring_providers"] = sorted(providers)
 
     # Storing the key used to be ALL this did. The orchestrator tier stayed on
     # the default local Ollama, so the very next message hit :11434 and returned
@@ -345,11 +323,11 @@ def _cmd_apikey(args, ctx, emit) -> Dict[str, Any]:
     adopted = ""
     if provider != "ollama" and fresh:
         model = _apply_provider(cfg, provider, None, _TIERS)
-        cfg["api_key"] = key
-        adopted = f"\nactive provider → {provider} / {model}  (both tiers)"
-    save_config(cfg)
+        adopted = f"\nactive provider → {provider} / {model}"
+    if not save_config(cfg):
+        return {"response": "Could not save key. Check configuration permissions."}
 
-    out = f"saved {provider} key {_mask_key(key)} → ~/.beast-community/config.json{adopted}"
+    out = f"Saved {provider} key.{adopted}"
     if not adopted and provider != "ollama":
         cur = str(cfg.get("orchestrator_provider") or cfg.get("ai_provider") or "ollama")
         if cur.lower() != provider:
@@ -370,14 +348,16 @@ def _cmd_agentic(args, ctx, emit) -> Dict[str, Any]:
     arg = (args[0].lower().strip() if args else "")
     if arg in ("on", "enable", "true", "1"):
         cfg["agentic_graph"] = True
-        save_config(cfg)
+        if not save_config(cfg):
+            return {"response": "Could not save agentic settings."}
         msg = "agentic orchestrator: ON (plan → approve → execute graph)"
         if not available:
-            msg += "\n[!] langgraph isn't importable — install requirements; the classic loop runs until it is."
+            msg += "\n[!] langgraph isn't importable — tools remain blocked until dependencies are repaired."
         return {"response": msg}
     if arg in ("off", "disable", "false", "0"):
         cfg["agentic_graph"] = False
-        save_config(cfg)
+        if not save_config(cfg):
+            return {"response": "Could not save agentic settings."}
         return {"response": "agentic orchestrator: OFF (classic in-process loop)"}
 
     state = "ON" if cur else "OFF"
@@ -388,12 +368,21 @@ def _cmd_agentic(args, ctx, emit) -> Dict[str, Any]:
 
 for _c in [
     Command("help", ["h", "?"], "list commands", category="general", handler=_cmd_help),
-    Command("target", ["t"], "set the active target (one host/domain)", "/target <host>", "recon", _cmd_target),
-    Command("scope", [], "set scope rules (default: target + its subdomains)", "/scope <text>", "recon", _cmd_scope),
+    Command("target", ["t"], "set the active target (one host/domain)", "/target <host>", "recon", local.target),
+    Command("scope", [], "preview, confirm or view scope", "/scope [in: hosts out: exclusions]", "recon", local.scope),
     Command("show", [], "show what recon has discovered so far", "/show", "recon", _cmd_show),
-    Command("export", [], "write recon results to a file", "/export json|text [path]", "recon", _cmd_export),
-    Command("model", [], "show or set the LLM provider/model per tier", "/model [<tier>] <provider> [model]", "config", _cmd_model),
-    Command("apikey", ["set-key"], "store an LLM provider API key (and adopt it on first run)", "/apikey <provider> <key>", "config", _cmd_apikey),
+    Command("findings", description="record findings, evidence and report status locally", handler=local.findings),
+    Command("export", [], "export findings, observations and the latest AI answer", "/export json|text|md|html [path]", "recon", local.export),
+    Command("targets", description="list saved targets and scope counts", handler=local.targets),
+    Command("status", ["config"], "show model, mode, scope and chat status", handler=local.status),
+    Command("doctor", description="check local dependencies and configuration", handler=local.doctor),
+    Command("privacy", description="explain data storage and sharing", handler=local.privacy),
+    Command("sessions", description="show, save or resume this target's chat", handler=local.sessions),
+    Command("delete", description="review deletion of this target's state and saved chat", handler=local.delete),
+    Command("usage", description="estimate model tokens for this process", handler=local.usage),
+    Command("setup", description="configure the main model and approval mode", handler=local.setup),
+    Command("model", [], "show or set the LLM provider/model for main or advisor", "/model [<tier>] <provider> [model]", "config", _cmd_model),
+    Command("apikey", ["set-key"], "store an LLM provider API key (and adopt it on first run)", "/apikey <provider>", "config", _cmd_apikey),
     Command("agentic", [], "toggle the LangGraph agentic orchestrator (vs classic loop)", "/agentic on|off", "config", _cmd_agentic),
 ]:
     register_command(_c)
@@ -413,10 +402,17 @@ def dispatch(raw_input: str, session_context: Dict[str, Any], emit: Any = None,
             tokens = shlex.split(raw)
         except ValueError:
             tokens = raw.split()
-        cmd = get_command(tokens[0])
+        cmd = get_command(tokens[0].lower())
         if cmd and cmd.handler:
-            return cmd.handler(tokens[1:], session_context, emit)
+            try:
+                return cmd.handler(tokens[1:], session_context, emit)
+            except FileExistsError:
+                return {"response": "File already exists. Choose a new export path."}
+            except (OSError, ValueError) as exc:
+                return {"response": f"Command failed — {exc}"}
         return {"response": f"unknown command '{tokens[0]}' — try /help"}
+    if session_context.get("pending"):
+        return {"response": "Use /scope confirm or /scope cancel before continuing."}
     # plain natural language → the recon agent
     from hellhound.core.agent import get_agent
     agent = get_agent(session_context.get("target"))

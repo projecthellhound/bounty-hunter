@@ -313,17 +313,6 @@ TOOL_SCHEMAS = {
             "required": ["domain"]
         },
     },
-    'cloudscout': {
-        'description': "CloudScout cloud asset discovery — identifies AWS S3 buckets, Azure Blob storage, Google Cloud Storage buckets, and Firebase databases exposed in application responses, JS files, or endpoints.",
-        'parameters': {
-            "type": "object",
-            "properties": {
-                "url": {"type": "string", "description": "Target base URL to scan."},
-                "verify_public": {"type": "boolean", "description": "Actively check if discovered cloud storage buckets/resources are publicly accessible (default: false).", "default": False}
-            },
-            "required": ["url"]
-        },
-    },
     'katana': {
         'description': "Fast, targeted crawl via ProjectDiscovery's katana — complements the built-in 'spider' tool (which "
             "does a slower, deeper pass with full credential/secret/parameter extraction wired into investigation "
@@ -347,7 +336,7 @@ TOOL_SCHEMAS = {
             "type": "object",
             "properties": {
                 "url": {"type": "string", "description": "Base URL of the target application to fuzz."},
-                "rate_limit": {"type": "integer", "description": "Max requests/sec (default: the configured fuzz_rate_limit, normally 150). Pass 0 to go uncapped -- only do this on a disposable CTF/lab box, never a live or production target."}
+                "rate_limit": {"type": "integer", "description": "Maximum requests per second. May only lower the configured cap (at most 4)."}
             },
             "required": ["url"]
         },
@@ -382,33 +371,6 @@ TOOL_SCHEMAS = {
                 "url": {"type": "string", "description": "Shorthand for a single JS file URL (alternative to js_urls)."},
             },
             "required": []
-        },
-    },
-    'js_miner': {
-        'description': "Finds every reachable JS file on a target (regular <script src>, SPA/webpack/Next.js "
-            "chunks) and extracts the API endpoints/routes actually called from them — fetch()/axios "
-            "calls, XMLHttpRequest.open(), ajax config 'url:' keys, template-literal routes, and "
-            "GraphQL operation names. This is a DIFFERENT tool from js_static_analysis/BlobUnpacker: "
-            "it does not touch sourcemaps (.map files) and does not hunt for secrets — it exists "
-            "purely to answer 'what API endpoints does this target's client-side JS call'. Use this "
-            "as the default when the goal is endpoint discovery from JS; use js_static_analysis "
-            "instead when sourcemaps might be exposed and source recovery/sink detection is the goal. "
-            "Reuses this target's captured session automatically so it can reach JS gated behind "
-            "login, and feeds anything found into this target's discovered-endpoints list. It ALSO now "
-            "flags BUNDLED SENSITIVE DATA / PII baked into the client-side code and the page's initial "
-            "state — framework state blobs (__NEXT_DATA__, window.__NUXT__, __INITIAL_STATE__, "
-            "__APOLLO_STATE__, window.__INIT_PROFILE__, inline application/json) that embed a user's own "
-            "or OTHER users' records (emails, roles, hashes, balances, wallets), plus hardcoded JWTs, API "
-            "keys, and employee/user emails. Those are sensitive-data-exposure findings on their own and "
-            "the IDs/roles in them often turn into IDOR — see 'bundled_data_leaks' in the result (advisory; "
-            "confirm the data is cross-user/non-public, then verify_finding + record_finding).",
-        'parameters': {
-            "type": "object",
-            "properties": {
-                "url": {"type": "string", "description": "Target base URL to discover and mine JS from."},
-                "js_urls": {"type": "array", "items": {"type": "string"}, "description": "Specific JS file URL(s) to mine, if already known — skips auto-discovery for these and mines them directly (still auto-discovers more unless this is exhaustive)."},
-            },
-            "required": ["url"]
         },
     },
 }

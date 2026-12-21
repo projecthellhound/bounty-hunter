@@ -61,7 +61,7 @@ class ToolResult(BaseModel):
         err = raw.get("error")
         return cls(
             tool=tool,
-            ok=err is None and not blocked,
+            ok=err is None and not blocked and not skipped and not raw.get("cancelled") and raw.get("ok") is not False,
             blocked=blocked,
             skipped=skipped,
             error=str(err) if err is not None else None,

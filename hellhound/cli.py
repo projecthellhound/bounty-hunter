@@ -17,7 +17,12 @@ interactive recon console directly. There is no GUI and no `--gui` flag.
 """
 import sys
 
-__version__ = "1.0.0+community"
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    __version__ = version("beast-community")
+except PackageNotFoundError:
+    __version__ = "development"
 
 
 def main() -> None:
@@ -25,11 +30,16 @@ def main() -> None:
     if args and args[0] in ("-V", "--version"):
         print(f"beast {__version__}")
         return
+    if args == ["--doctor"]:
+        from hellhound.core.local import doctor
+        print(doctor([], {}, None)["response"])
+        return
     if args and args[0] in ("-h", "--help"):
         print(
-            "beast — AI bug-bounty recon console (TUI)\n\n"
+            "Beast — AI Bug Bounty Hunter\n\n"
             "Usage:\n"
-            "  beast              Launch the interactive recon console\n"
+            "  beast              Launch the bug hunting console\n"
+            "  beast --doctor     Check local dependencies and configuration\n"
             "  beast --version    Print version\n\n"
             "Inside the console, type `help` for commands. Only scan targets you\n"
             "are authorized to test."

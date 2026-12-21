@@ -31,29 +31,21 @@ from hellhound.core.dispatch import RECON_TOOLS, is_allowed
 from hellhound.core.emit import PlainEmit
 from hellhound.core.guard import AutopilotGuard
 from hellhound.core.prompts import RECON_SYSTEM_PROMPT, build_tool_catalog
-from hellhound.core.scope import check_module_against_rules, is_in_scope, normalize_host
+from hellhound.core.scope import check_module_against_rules, is_in_scope
 from hellhound.core.tasks import (
     Target,
     create_or_load_target,
     extract_raw_host,
     save_target,
-    set_scope,
 )
 
-_TARGET_ARG_KEYS = ("url", "target", "host", "hosts", "domain", "domains", "ip", "input", "seed")
+_TARGET_ARG_KEYS = ("url", "urls", "js_urls", "target", "host", "hosts", "domain",
+                    "domains", "ip", "input", "seed", "subdomains", "candidates")
 
-# Passive subdomain/OSINT enumeration tools take a DOMAIN as a lookup *seed* and
-# query third-party sources (CT logs, Wayback/OTX/urlscan/VT, passive APIs) or
-# process locally — they send no traffic to that host's application. So when the
-# in-scope entry is `*.apex`, these may seed on the bare `apex` even if the apex
-# host itself is out of scope: it's how you enumerate the in-scope subdomains.
-# Active tools (httpx, port_scan, katana, probe_urls, content_discovery, …) are
-# NOT in this set and stay fully gated against the apex.
+# Only used to classify approval prompts. No tool gets a scope exception.
 _PASSIVE_SEED_TOOLS = frozenset({
-    "subfinder", "crtsh_subdomains", "permute_subdomains", "resolve_candidates",
-    "subdomain_sweep", "wayback_urls", "waymore", "otx_urls", "urlscan_recon",
-    "virustotal_lookup", "google_dork", "asn_expand", "company_intel",
-    "cloudscout", "gf_patterns",
+    "crtsh_subdomains", "permute_subdomains", "otx_urls", "urlscan_recon",
+    "virustotal_lookup", "google_dork", "asn_expand", "gf_patterns",
 })
 
 
@@ -114,59 +106,48 @@ class Agent:
         t = create_or_load_target(target_name)
         if not t.host:
             t.host = extract_raw_host(target_name) or target_name
-        if not (t.scope_rules and t.scope_rules.in_scope):
-            t = set_scope(t, "")  # auto: host + *.host in scope
-        save_target(t)
+        if self.target.name != t.name:
+            self.history = []
+            self._executed.clear()
+            self._graph = None
         self.target = t
-        self.history = []
-        self._executed = {}
         return t
 
-    # ---------------------------------------------------------------- safety
     def _candidates(self, args: Dict[str, Any]) -> List[str]:
-        for k in _TARGET_ARG_KEYS:
-            v = args.get(k)
-            if not v:
+        candidates = []
+        for key in _TARGET_ARG_KEYS:
+            if key not in args:
                 continue
-            items = v if isinstance(v, (list, tuple)) else str(v).split(",")
-            out = [str(it).strip() for it in items if str(it).strip()]
-            if out:
-                return out
-            break
-        return [self.target.host or self.target.name]
-
-    def _check_scope(self, name: str, cand: str, rules) -> tuple:
-        if rules and rules.in_scope:
-            allowed, reason = is_in_scope(cand, rules)
-            if not allowed and name in _PASSIVE_SEED_TOOLS:
-                apexes = {e[2:] for e in rules.in_scope if e.startswith("*.")}
-                ch, _ = normalize_host(cand)
-                if ch in apexes:
-                    return True, "passive enumeration seed for in-scope wildcard"
-            return allowed, reason
-        active = self.target.host or self.target.name
-        ah, _ = normalize_host(active)
-        ch, _ = normalize_host(cand)
-        if ah and ch and ah != ch and not ch.endswith("." + ah):
-            return False, f"'{ch}' is not the active target '{ah}'"
-        return True, "in scope"
+            value = args[key]
+            items = value if isinstance(value, list) else [value]
+            if not items or any(not isinstance(item, str) for item in items):
+                raise ValueError("Expected a nonempty list of targets")
+            for item in items:
+                candidates.extend(part.strip() for part in item.split(","))
+        return list(dict.fromkeys(candidates)) or [self.target.host or self.target.name]
 
     def execute_tool(self, name: str, args: Any, emit: Any) -> Dict[str, Any]:
-        if not is_allowed(name):
+        if not isinstance(name, str) or not is_allowed(name):
             return {"error": f"Tool '{name}' isn't part of this build yet — the open edition ships recon & attack-surface tools; this capability just hasn't been added here (contributions welcome — see CONTRIBUTING.md).",
                     "blocked": True}
+        if self.target.name == "default":
+            return {"blocked": True, "error": "Choose a target and confirm authorization first."}
         spec = RECON_TOOLS[name]
-        if not isinstance(args, dict):
-            try:
-                args = json.loads(args) if isinstance(args, str) else {}
-            except Exception:
-                args = {}
-        candidates = self._candidates(args)
-        candidate = candidates[0]
+        try:
+            if isinstance(args, str):
+                args = json.loads(args)
+            if not isinstance(args, dict):
+                raise ValueError("Expected a JSON object")
+            declared = spec.parameters.get("properties", {})
+            if declared and set(args) - set(declared):
+                return {"error": "Undeclared tool parameters", "blocked": True}
+            candidates = self._candidates(args)
+        except ValueError:
+            return {"error": "Invalid tool arguments", "blocked": True}
 
         rules = self.target.scope_rules
         for cand in candidates:  # EVERY host in a multi-host call must be in scope
-            allowed, reason = self._check_scope(name, cand, rules)
+            allowed, reason = is_in_scope(cand, rules)
             if not allowed:
                 _say(emit, "warn", f"out of scope: {reason}")
                 return {"error": f"SCOPE_VIOLATION: {reason}", "target": cand, "blocked": True}
@@ -176,29 +157,36 @@ class Agent:
             return {"error": f"RULE_VIOLATION: {reason}", "blocked": True}
 
         method = str(args.get("method", "GET")).upper()
-        url = args.get("url") or (candidate if str(candidate).startswith(("http://", "https://"))
-                                  else f"https://{candidate}")
-        guard_result = self.guard.check_request(method, url)
-        if guard_result.get("decision") in ("block", "require_approval"):
-            return {"error": f"blocked: {guard_result.get('reason', 'guard')}", "blocked": True}
+        hosts = set()
+        for candidate in candidates:
+            url = candidate if "://" in candidate else f"https://{candidate}"
+            decision = self.guard.check_request(method, url)
+            if decision.get("decision") != "allow":
+                return {"error": f"blocked: {decision.get('reason', 'guard')}", "blocked": True}
+            hosts.add(self.guard._extract_host(url))
 
         sig = name + "|" + json.dumps(args, sort_keys=True, default=str)
         if sig in self._executed:
             return {"skipped": True, "note": "duplicate call skipped (identical args already ran)"}
 
-        host = self.guard._extract_host(url)
-        self.guard._limiter.wait(host, is_recon=True)
+        self._executed[sig] = True
+        for host in sorted(hosts):
+            self.guard._limiter.wait(host, is_recon=True)
         try:
             result = spec.executor(args, self.target, emit)
-            self.guard.record_success(host)
+            if not isinstance(result, dict):
+                result = {"error": "Invalid tool result"}
         except Exception as e:  # noqa: BLE001
-            self.guard.record_failure(host)
             result = {"error": f"{name} failed: {e}"}
-        self._executed[sig] = True
+        for host in hosts:
+            if result.get("error") or result.get("ok") is False:
+                self.guard.record_failure(host)
+            elif not any(result.get(k) for k in ("blocked", "skipped", "cancelled")):
+                self.guard.record_success(host)
         try:
             save_target(self.target)
-        except Exception:  # noqa: BLE001
-            pass
+        except (ValueError, TypeError, OSError):
+            _say(emit, "warn", "Could not save target state.")
         return result
 
     # ------------------------------------------------------------ llm layer
@@ -243,34 +231,32 @@ class Agent:
         emit = emit or PlainEmit()
         cfg = load_config()
 
-        # Agentic path (opt-in): drive the LangGraph orchestration graph instead of the
-        # in-process loop below. Same gated execute_tool, same provider layer and
-        # streaming — only the orchestrator differs. Falls back to the classic loop if
-        # the flag is off or langgraph isn't importable.
+        if cfg.get("_config_error"):
+            return "Configuration unreadable. No model or tools ran. Check /doctor."
+        self._executed.clear()
+        # A requested approval policy must survive dependency failures.
         if cfg.get("agentic_graph"):
             try:
                 from hellhound.core.agentic.graph import ReconGraph
             except Exception:  # noqa: BLE001 — langgraph missing / import error
-                ReconGraph = None  # type: ignore[assignment]
-            if ReconGraph is not None:
-                if getattr(self, "_graph", None) is None:
-                    self._graph = ReconGraph(self)
-                self._graph.max_iterations = max_iterations
-                final = self._graph.run(
-                    user_text, emit=emit, on_token=on_token, cancel_check=cancel_check,
-                    on_approval=on_approval, history=self.history,
-                )
-                self.history = self._graph.last_convo
-                self._last_turn_auto_continue = False
-                if session_context is not None:
-                    session_context["target"] = self.target.name
-                return final
+                return "Agentic mode unavailable. No tools ran. Check /doctor."
+            if getattr(self, "_graph", None) is None:
+                self._graph = ReconGraph(self)
+            self._graph.max_iterations = max_iterations
+            final = self._graph.run(
+                user_text, emit=emit, on_token=on_token, cancel_check=cancel_check,
+                on_approval=on_approval, history=self.history,
+            )
+            self.history = self._graph.last_convo
+            self._last_turn_auto_continue = False
+            if session_context is not None:
+                session_context["target"] = self.target.name
+            return final
         max_iter = max_iterations or int(cfg.get("max_agent_iterations", 40) or 40)
         native = self._build_native_tools()
         system = self._system_prompt()
         convo = list(self.history[-12:])
         pending = user_text
-        self._executed = {}
         final = ""
 
         for _ in range(max_iter):

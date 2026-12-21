@@ -24,10 +24,10 @@ from hellhound.core.tool_schemas import TOOL_SCHEMAS
 
 from hellhound.core.tools.content_discovery import _execute_content_discovery as content_discovery_exec
 from hellhound.core.tools.crawl_scan import _execute_katana as katana_exec
-from hellhound.core.tools.misc_recon import _execute_dig as dig_exec, _execute_cloudscout as cloudscout_exec
+from hellhound.core.tools.misc_recon import _execute_dig as dig_exec
 from hellhound.core.tools.network_recon import _execute_port_scan as port_scan_exec
 from hellhound.core.tools.osint_recon import _execute_alt_port_scan as alt_port_scan_exec, _execute_service_probe as service_probe_exec, _execute_probe_urls as probe_urls_exec, _execute_wayback_urls as wayback_urls_exec, _execute_crtsh_subdomains as crtsh_subdomains_exec, _execute_favicon_hash as favicon_hash_exec, _execute_asn_expand as asn_expand_exec, _execute_well_known_probe as well_known_probe_exec, _execute_otx_urls as otx_urls_exec, _execute_urlscan_recon as urlscan_recon_exec, _execute_virustotal_lookup as virustotal_lookup_exec, _execute_company_intel as company_intel_exec, _execute_google_dork as google_dork_exec
-from hellhound.core.tools.recon_extra import _execute_jsluice as jsluice_exec, _execute_js_miner as js_miner_exec
+from hellhound.core.tools.recon_extra import _execute_jsluice as jsluice_exec
 from hellhound.core.tools.recon_scan import _execute_subfinder as subfinder_exec, _execute_permute_subdomains as permute_subdomains_exec, _execute_resolve_candidates as resolve_candidates_exec, _execute_subdomain_sweep as subdomain_sweep_exec, _execute_httpx as httpx_exec, _execute_tls_cert_scan as tls_cert_scan_exec, _execute_gf_patterns as gf_patterns_exec, _execute_waymore as waymore_exec, _execute_param_discover as param_discover_exec
 
 @dataclass(frozen=True)
@@ -61,12 +61,10 @@ RECON_TOOLS: Dict[str, ToolSpec] = {
     'google_dork': ToolSpec('google_dork', TOOL_SCHEMAS['google_dork']['description'], TOOL_SCHEMAS['google_dork']['parameters'], google_dork_exec),
     'port_scan': ToolSpec('port_scan', TOOL_SCHEMAS['port_scan']['description'], TOOL_SCHEMAS['port_scan']['parameters'], port_scan_exec),
     'dig': ToolSpec('dig', TOOL_SCHEMAS['dig']['description'], TOOL_SCHEMAS['dig']['parameters'], dig_exec),
-    'cloudscout': ToolSpec('cloudscout', TOOL_SCHEMAS['cloudscout']['description'], TOOL_SCHEMAS['cloudscout']['parameters'], cloudscout_exec),
     'katana': ToolSpec('katana', TOOL_SCHEMAS['katana']['description'], TOOL_SCHEMAS['katana']['parameters'], katana_exec),
     'content_discovery': ToolSpec('content_discovery', TOOL_SCHEMAS['content_discovery']['description'], TOOL_SCHEMAS['content_discovery']['parameters'], content_discovery_exec),
     'param_discover': ToolSpec('param_discover', TOOL_SCHEMAS['param_discover']['description'], TOOL_SCHEMAS['param_discover']['parameters'], param_discover_exec),
     'jsluice': ToolSpec('jsluice', TOOL_SCHEMAS['jsluice']['description'], TOOL_SCHEMAS['jsluice']['parameters'], jsluice_exec),
-    'js_miner': ToolSpec('js_miner', TOOL_SCHEMAS['js_miner']['description'], TOOL_SCHEMAS['js_miner']['parameters'], js_miner_exec),
 }
 
 def is_allowed(tool_name: str) -> bool:

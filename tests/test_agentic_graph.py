@@ -63,7 +63,7 @@ def _script(seq):
 
 def _agent():
     a = Agent(create_or_load_target("example.com"))
-    a.set_target("example.com")
+    a.target.scope_rules.in_scope = ["example.com"]
     return a
 
 

@@ -95,7 +95,7 @@ def _probe_one_url(u: str, headers: Dict[str, str], timeout: int = 8) -> Dict[st
     the batch result tells you WHICH live URL is worth opening, not just that it
     responded. Never raises."""
     try:
-        r = requests.get(u, timeout=timeout, allow_redirects=True, stream=True, headers=headers)
+        r = requests.get(u, timeout=timeout, allow_redirects=False, stream=True, headers=headers)
         code = r.status_code
         ctype = r.headers.get("Content-Type", "")
         clen = r.headers.get("Content-Length", "")
@@ -275,7 +275,7 @@ def _fingerprint_http_port(host: str, port: int, tls: bool, timeout: Any = (5, 1
     for scheme in schemes:
         url = f"{scheme}://{host}:{port}/"
         try:
-            r = requests.get(url, timeout=timeout, verify=False, headers=headers, stream=True)
+            r = requests.get(url, allow_redirects=False, timeout=timeout, verify=False, headers=headers, stream=True)
             body = b""
             try:
                 body = r.raw.read(20000, decode_content=True) or b""
@@ -889,7 +889,7 @@ def _execute_wayback_urls(args: Dict[str, Any], target: Target, emit: Any) -> Di
 
     try:
         resp = requests.get(
-            "https://web.archive.org/cdx/search/cdx",
+            "https://web.archive.org/cdx/search/cdx", allow_redirects=False,
             params=[*params.items(), *[("filter", f) for f in filters]],
             timeout=30,
         )
@@ -971,7 +971,7 @@ def _execute_crtsh_subdomains(args: Dict[str, Any], target: Target, emit: Any) -
     headers = {"User-Agent": "Mozilla/5.0 (compatible; recon-crtsh/1.0)"}
     found = set()
     try:
-        r = requests.get(f"https://crt.sh/?q=%25.{domain}&output=json",
+        r = requests.get(f"https://crt.sh/?q=%25.{domain}&output=json", allow_redirects=False,
                          timeout=30, headers=headers)
         if r.status_code == 200 and r.text:
             try:
@@ -1034,7 +1034,7 @@ def _execute_favicon_hash(args: Dict[str, Any], target: Target, emit: Any) -> Di
     if not allowed:
         return {"status": "out_of_scope", "note": f"{fav_url} out of scope ({reason})."}
     try:
-        r = requests.get(fav_url, timeout=10, verify=False, allow_redirects=True,
+        r = requests.get(fav_url, timeout=10, verify=False, allow_redirects=False,
                          headers={"User-Agent": "Mozilla/5.0 (compatible; recon-favicon/1.0)"})
     except requests.RequestException as e:
         return {"error": f"favicon fetch failed: {e}", "favicon_url": fav_url}
@@ -1076,7 +1076,7 @@ def _execute_asn_expand(args: Dict[str, Any], target: Target, emit: Any) -> Dict
 
     def _ripe(path: str) -> Dict[str, Any]:
         try:
-            r = requests.get(f"https://stat.ripe.net/data/{path}", timeout=20,
+            r = requests.get(f"https://stat.ripe.net/data/{path}", allow_redirects=False, timeout=20,
                             headers={"User-Agent": "recon-asn/1.0"})
             if r.status_code == 200:
                 return r.json().get("data", {}) or {}
@@ -1147,7 +1147,7 @@ def _execute_well_known_probe(args: Dict[str, Any], target: Target, emit: Any) -
 
     def _fetch(path: str) -> Optional[str]:
         try:
-            r = requests.get(base + path, timeout=10, allow_redirects=True, headers=headers)
+            r = requests.get(base + path, timeout=10, allow_redirects=False, headers=headers)
             if r.status_code == 200 and r.text:
                 return r.text
         except requests.RequestException:
@@ -1275,7 +1275,7 @@ def _execute_otx_urls(args: Dict[str, Any], target: Target, emit: Any) -> Dict[s
     try:
         while page <= max_pages:
             resp = requests.get(
-                f"https://otx.alienvault.com/api/v1/indicators/hostname/{domain}/url_list",
+                f"https://otx.alienvault.com/api/v1/indicators/hostname/{domain}/url_list", allow_redirects=False,
                 params={"limit": limit, "page": page},
                 timeout=20,
             )
@@ -1357,7 +1357,7 @@ def _execute_urlscan_recon(args: Dict[str, Any], target: Target, emit: Any) -> D
 
     try:
         resp = requests.get(
-            "https://urlscan.io/api/v1/search/",
+            "https://urlscan.io/api/v1/search/", allow_redirects=False,
             params={"q": f"page.domain:{domain}", "size": 100},
             headers={"API-Key": api_key},
             timeout=15,
@@ -1436,7 +1436,7 @@ def _execute_virustotal_lookup(args: Dict[str, Any], target: Target, emit: Any) 
 
     try:
         resp = requests.get(
-            f"https://www.virustotal.com/vtapi/v2/{endpoint}",
+            f"https://www.virustotal.com/vtapi/v2/{endpoint}", allow_redirects=False,
             params={"apikey": api_key, param_name: raw_input},
             timeout=20,
         )

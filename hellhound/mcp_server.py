@@ -17,13 +17,13 @@ console still runs whether or not the MCP SDK is installed.
 """
 from __future__ import annotations
 
-import ipaddress
 import json
 import logging
 import os
 import re
 import sys
 import hashlib
+import asyncio
 
 
 # ── 1. State dir under the plugin, set BEFORE anything reads CONFIG_DIR ────────────────
@@ -59,8 +59,9 @@ _toolcheck.try_install = lambda *a, **k: False  # belt-and-suspenders: no instal
 from hellhound.core.agent import Agent  # noqa: E402
 from hellhound.core.dispatch import RECON_TOOLS  # noqa: E402
 from hellhound.core.emit import PlainEmit  # noqa: E402
-from hellhound.core.scope import ScopeRules, normalize_host  # noqa: E402
-from hellhound.core.tasks import create_or_load_target, save_target  # noqa: E402
+from hellhound.core.scope import ScopeRules, valid_scope_entry as _valid_scope_entry  # noqa: E402
+from hellhound.core.storage import write_private
+from hellhound.core.tasks import Target, create_or_load_target, save_target  # noqa: E402
 
 MAX_RESULT_BYTES = 50_000
 MAX_SCOPE_ENTRIES = 500
@@ -79,35 +80,13 @@ class McpEmit(PlainEmit):
             pass
 
 
-# One session-scoped agent. It starts with NO scope (create_or_load_target does not
-# auto-scope), so RECON tools are fail-closed until set_scope populates in_scope.
-_AGENT = Agent(create_or_load_target(os.environ.get("BEAST_MCP_TARGET", "mcp-session")))
+# Authorization must be renewed for every MCP process, regardless of saved state.
+_AGENT = Agent(Target(name="mcp-session"))
 _EMIT = McpEmit()
+_SESSION_LOCK = asyncio.Lock()
 
 
 # ── scope validation ──────────────────────────────────────────────────────────────────
-_HOST_RE = re.compile(r"^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$")
-
-
-def _valid_scope_entry(entry: str) -> bool:
-    """A scope entry must be a concrete host / domain / wildcard / IP / CIDR. Reject the
-    everything-wildcard '*' and bare-TLD wildcards like '*.com' (too broad to authorise)."""
-    e = (entry or "").strip().lower()
-    if not e or e == "*":
-        return False
-    # IP or CIDR
-    try:
-        ipaddress.ip_network(e, strict=False)
-        return True
-    except ValueError:
-        pass
-    if e.startswith("*."):
-        rest = e[2:]
-        if rest.count(".") < 1:   # '*.com' -> reject; '*.example.com' -> ok
-            return False
-    return bool(_HOST_RE.match(e))
-
-
 def _validate_scope_list(label: str, items) -> list[str]:
     if items is None:
         return []
@@ -197,7 +176,7 @@ def _handle_set_scope(args: dict) -> str:
 
     added_in = sorted(set(in_scope) - prev_in)
     removed_in = sorted(prev_in - set(in_scope))
-    widened = bool(added_in)
+    widened = bool(added_in or prev_out - set(out_scope))
     lines = [f"scope set for program '{program}':",
              f"  in-scope ({len(in_scope)}): {', '.join(in_scope)}",
              f"  out-of-scope ({len(out_scope)}): {', '.join(out_scope) or '(none)'}"]
@@ -205,8 +184,10 @@ def _handle_set_scope(args: dict) -> str:
         lines.append(f"  added: {', '.join(added_in)}")
     if removed_in:
         lines.append(f"  removed: {', '.join(removed_in)}")
+    if prev_out - set(out_scope):
+        lines.append(f"  exclusions removed: {', '.join(sorted(prev_out - set(out_scope)))}")
     if widened:
-        lines.append("  ** WIDENED ** — this scope is broader than before; confirm the operator authorised the added targets.")
+        lines.append("  ** WIDENED ** — this scope is broader than before; confirm authorization for all changes.")
     lines.append("The operator must approve this set_scope call in the client; the server cannot verify authorisation itself.")
     return "\n".join(lines)
 
@@ -233,7 +214,7 @@ def _truncate_result(name: str, result) -> str:
     h = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
     path = outdir / f"{name}-{h}.json"
     try:
-        path.write_text(text, encoding="utf-8")
+        write_private(path, text)
     except Exception as e:  # noqa: BLE001
         log.warning("could not save full result: %s", e)
     head = text.encode("utf-8")[:MAX_RESULT_BYTES].decode("utf-8", "ignore")
@@ -242,6 +223,12 @@ def _truncate_result(name: str, result) -> str:
 
 
 async def _handle_call(name: str, arguments: dict):
+    # Do not switch authorization or race the guards during a running call.
+    async with _SESSION_LOCK:
+        return await _handle_locked(name, arguments)
+
+
+async def _handle_locked(name: str, arguments: dict):
     import anyio
     import mcp.types as types
     arguments = arguments or {}

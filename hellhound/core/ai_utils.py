@@ -13,6 +13,7 @@
 # program. If not, see <https://www.gnu.org/licenses/>.
 
 import requests
+from hellhound.core.storage import save_json
 import json
 import logging
 import os
@@ -135,10 +136,7 @@ def load_config() -> Dict[str, Any]:
     default_config: Dict[str, Any] = {
         "ai_provider": "ollama",
         "ai_model": "",
-        # ONE model drives everything by default. The orchestrator/synthesizer tiers
-        # still exist for power users (and a future advisor pairing), but out of the box
-        # both point at the same model so there's nothing to configure twice — most people
-        # run a single model, and /model and /apikey set both tiers together.
+        # Legacy synthesizer settings select the optional advisor.
         "orchestrator_provider": "ollama",
         "orchestrator_model": "",
         "synthesizer_provider": "ollama",
@@ -190,15 +188,7 @@ def load_config() -> Dict[str, Any]:
         # /model orchestrator <executor> and /model synthesizer <advisor>.
         "advisor_enabled": False,
         "auto_install_missing_tools": False,
-        # Default requests/sec cap applied to ffuf/feroxbuster fuzzing runs
-        # (vhost_fuzz, content_discovery, fuzz_hunter). Neither tool caps
-        # its own request rate by default -- they hammer the target as fast
-        # as their thread count allows, which is exactly the kind of thing
-        # that trips a WAF, burns a rate-limited API key, or locks an
-        # account on a sensitive target (auth/IdP hosts above all). A
-        # per-call rate_limit argument overrides this for one run; 0 or a
-        # negative value here/there means "no cap, go full thread speed."
-        "fuzz_rate_limit": 150,
+        "fuzz_rate_limit": 4,
         "show_recaps": True,
         "api_keys": {},
         # API keys/tokens for external SECURITY TOOLS this invokes (wpscan's
@@ -218,6 +208,10 @@ def load_config() -> Dict[str, Any]:
     if not CONFIG_FILE.exists():
         return default_config
     try:
+        if CONFIG_FILE.is_symlink():
+            raise ValueError("Refusing symlinked configuration")
+        if CONFIG_FILE.stat().st_mode & 0o077:
+            CONFIG_FILE.chmod(0o600)
         with open(CONFIG_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
             if isinstance(data, dict):
@@ -249,17 +243,17 @@ def load_config() -> Dict[str, Any]:
                 if "synthesizer_model" not in data:
                     data["synthesizer_model"] = data.get("orchestrator_model") or legacy_model
                 return data
-            return default_config
+            raise ValueError("Expected a configuration object")
     except Exception as e:
         logging.warning(f"Failed to load config from {CONFIG_FILE}: {e}")
-        return default_config
+        return {**default_config, "_config_error": True}
 
 def save_config(config: Dict[str, Any]) -> bool:
     """Saves persistent Hellhound configuration to ~/.beast-community/config.json."""
     try:
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(config, f, indent=2)
+        if config.get("_config_error") or CONFIG_FILE.is_symlink():
+            return False
+        save_json(CONFIG_FILE, config)
         return True
     except Exception as e:
         logging.error(f"Failed to save config to {CONFIG_FILE}: {e}")
@@ -1017,6 +1011,14 @@ def get_default_model(provider: str) -> str:
         return "gpt-4o"
     return "auto"
 
+def _keyring_key(provider):
+    try:
+        import keyring
+        return keyring.get_password("beast-community", provider)
+    except Exception:
+        return None
+
+
 def list_available_models() -> List[Dict[str, Any]]:
     """
     Returns a comprehensive list of all accessible local and cloud models.
@@ -1027,6 +1029,10 @@ def list_available_models() -> List[Dict[str, Any]]:
     api_keys = cfg.get("api_keys", {})
     if not isinstance(api_keys, dict):
         api_keys = {}
+    api_keys = api_keys.copy()
+    for stored in cfg.get("keyring_providers", []):
+        if stored in ("openai", "anthropic", "nvidia", "gemini"):
+            api_keys[stored] = _keyring_key(stored)
     if "api_key" in cfg and cfg["api_key"] and cfg["api_key"] != "ollama":
         prov, _ = detect_ai_config(cfg["api_key"])
         if prov and prov not in api_keys:
@@ -1298,26 +1304,27 @@ def ask_neural_core(prompt: str, model: str = None, system_prompt: str = None, t
         "gemini": "GEMINI_API_KEY",
         "anthropic": "ANTHROPIC_API_KEY",
     }
+    api_keys = api_keys.copy()
+    if provider in cfg.get("keyring_providers", []):
+        api_keys[provider] = _keyring_key(provider)
     api_key = (
         api_keys.get(provider)
         or os.environ.get(env_map.get(provider, ""), "")
         or (cfg.get("api_key") if cfg.get("ai_provider") == provider else "")
         or ("ollama" if provider == "ollama" else "")
     )
-    if not api_key and provider != "ollama":
-        legacy_key = cfg.get("api_key", "")
-        if legacy_key and legacy_key != "ollama":
-            api_key = legacy_key
+    if provider != "ollama" and (not api_key or api_key == "ollama"):
+        err = f"No key configured for {provider}. Use /apikey {provider}."
+        return (err, None) if return_usage else err
 
-    # Graceful fallback: If cloud provider is requested but has no API key configured, route to local orchestrator
-    if provider != "ollama" and not api_key:
-        fallback_prov = cfg.get("orchestrator_provider") or cfg.get("ai_provider", "ollama")
-        if fallback_prov == "ollama" or api_keys.get(fallback_prov) or os.environ.get(env_map.get(fallback_prov, ""), ""):
-            provider = fallback_prov
-            active_model = cfg.get("orchestrator_model") or cfg.get("ai_model") or get_default_model(provider)
-            api_key = api_keys.get(provider) or os.environ.get(env_map.get(provider, ""), "") or "ollama"
+    response = call_ai(prompt, provider=provider, api_key=api_key, model=active_model, timeout=timeout, system_prompt=system_prompt, history=history, thinking=thinking, max_tokens=max_tokens, on_token=on_token, return_usage=return_usage, cancel_check=cancel_check, tools=tools, role=role, tool_choice=tool_choice)
 
-    return call_ai(prompt, provider=provider, api_key=api_key, model=active_model, timeout=timeout, system_prompt=system_prompt, history=history, thinking=thinking, max_tokens=max_tokens, on_token=on_token, return_usage=return_usage, cancel_check=cancel_check, tools=tools, role=role, tool_choice=tool_choice)
+    # Counts only, never keep prompts, answers or credentials in telemetry.
+    from hellhound.core.local import record_usage
+    record_usage(provider, active_model, [prompt, system_prompt, history, tools],
+                 response[0] if return_usage and isinstance(response, tuple) else response)
+    return response
+
 
 def _post_with_retry(
     url: str,

@@ -22,10 +22,30 @@ path-level exclusions, and program rule / prohibited testing constraints.
 
 from dataclasses import dataclass, field, asdict
 from typing import List, Tuple, Optional, Dict, Any
-import fnmatch
 import ipaddress
 import re
 from urllib.parse import urlparse
+
+
+_HOST_RE = re.compile(r"^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$")
+
+
+def valid_scope_entry(entry: str) -> bool:
+    """A scope entry must be a concrete host / domain / wildcard / IP / CIDR. Reject the
+    everything-wildcard '*' and bare-TLD wildcards like '*.com' (too broad to authorise)."""
+    e = (entry or "").strip().lower()
+    if not e or e == "*":
+        return False
+    # IP or CIDR
+    try:
+        return ipaddress.ip_network(e, strict=True).prefixlen > 0
+    except ValueError:
+        pass
+    if e.startswith("*."):
+        rest = e[2:]
+        if rest.count(".") < 1:   # '*.com' -> reject; '*.example.com' -> ok
+            return False
+    return bool(_HOST_RE.match(e))
 
 
 # Standardized Disallowed Rule Flags
@@ -98,6 +118,10 @@ class ScopeRules:
     def from_dict(cls, data: Dict[str, Any]) -> "ScopeRules":
         if not isinstance(data, dict):
             return cls()
+        for field_name in ("in_scope", "out_scope", "disallowed"):
+            entries = data.get(field_name, [])
+            if not isinstance(entries, list) or any(not isinstance(entry, str) for entry in entries):
+                raise ValueError("Invalid scope list")
         return cls(
             in_scope=list(data.get("in_scope", [])),
             out_scope=list(data.get("out_scope", [])),
@@ -120,24 +144,18 @@ def _normalize_host(target: str) -> Tuple[str, str]:
     if not target:
         return "", ""
 
-    if not target.startswith(("http://", "https://")) and "://" not in target:
-        # Check if there is a path component
-        if "/" in target:
-            target = "https://" + target
-        else:
-            target = "https://" + target
-
+    if any(c.isspace() or c in "\\@" for c in target):
+        return "", ""
     try:
-        parsed = urlparse(target)
-        hostname = (parsed.hostname or parsed.netloc.split(":")[0] or "").lower().rstrip(".")
-        path = parsed.path or "/"
-        return hostname, path
-    except Exception:
-        # Fallback regex extraction
-        clean = re.sub(r"^https?://", "", target, flags=re.IGNORECASE)
-        host = clean.split("/")[0].split(":")[0].lower().rstrip(".")
-        path = "/" + "/".join(clean.split("/")[1:]) if "/" in clean else "/"
-        return host, path
+        parsed = urlparse(target if "://" in target else "https://" + target)
+        if parsed.scheme not in ("http", "https") or parsed.port == 0:
+            return "", ""
+        hostname = (parsed.hostname or "").lower().rstrip(".")
+        if not re.fullmatch(r"[a-z0-9*][a-z0-9.*:-]*", hostname) or ".." in hostname:
+            return "", ""
+        return hostname, parsed.path or "/"
+    except ValueError:
+        return "", ""
 
 
 def _match_pattern(host: str, path: str, pattern: str) -> bool:
@@ -170,10 +188,10 @@ def _match_pattern(host: str, path: str, pattern: str) -> bool:
     host_match = False
     if pat_host.startswith("*."):
         suffix = pat_host[2:]
-        if host == suffix or host.endswith("." + suffix):
+        if host.endswith("." + suffix):
             host_match = True
     elif "*" in pat_host:
-        host_match = fnmatch.fnmatch(host, pat_host)
+        return False
     else:
         if host == pat_host:
             host_match = True
@@ -197,27 +215,26 @@ def is_in_scope(target: str, rules: Optional[ScopeRules]) -> Tuple[bool, str]:
     Returns:
         (allowed: bool, reason: str)
     """
-    if not rules:
-        return True, "No scope rules configured (default allow)"
+    if not rules or not rules.in_scope:
+        return False, "No authorized scope configured"
 
+    if any(not isinstance(e, str) or not valid_scope_entry(e)
+           for e in rules.in_scope + rules.out_scope):
+        return False, "Unsupported scope entry. Review authorization before continuing."
     host, path = _normalize_host(target)
-    if not host:
+    if not host or "*" in host:
         return False, f"Invalid target format: '{target}'"
 
     # Step 1: Out-of-Scope check (Deny overrides allow)
     for out_pat in rules.out_scope:
-        if _match_pattern(host, path, out_pat):
+        # Preserve the legacy exclusion of the apex for wildcard denials.
+        if _match_pattern(host, path, out_pat) or out_pat.strip().lower() == f"*.{host}":
             return False, f"Target '{target}' matches out-of-scope exclusion rule '{out_pat}'"
 
-    # Step 2: In-Scope check
-    if rules.in_scope:
-        for in_pat in rules.in_scope:
-            if _match_pattern(host, path, in_pat):
-                return True, f"Target '{target}' matches in-scope rule '{in_pat}'"
-        return False, f"Target '{target}' is not within any defined in-scope targets ({', '.join(rules.in_scope[:3])})"
-
-    # Default allow when in_scope is empty and not excluded
-    return True, "Target permitted (no explicit in-scope whitelist restriction)"
+    for in_pat in rules.in_scope:
+        if _match_pattern(host, path, in_pat):
+            return True, f"Target '{target}' matches in-scope rule '{in_pat}'"
+    return False, f"Target '{target}' is outside the authorized scope"
 
 
 def check_module_against_rules(module_name: str, rules: Optional[ScopeRules]) -> Tuple[bool, str]:
@@ -230,6 +247,10 @@ def check_module_against_rules(module_name: str, rules: Optional[ScopeRules]) ->
     if not rules or not rules.disallowed:
         return True, "Module permitted"
 
+    if "no-automated-scanners" in rules.disallowed:
+        return False, "This program prohibits automated scanners"
+    if "no-fuzzing" in rules.disallowed and module_name in ("content_discovery", "param_discover"):
+        return False, "This program prohibits fuzzing"
     norm_name = module_name.lower().replace("_", "").replace("-", "")
     matching_mod = next((k for k in MODULE_RISK_MAP if k.replace("_", "") == norm_name), None)
 
@@ -260,6 +281,7 @@ def parse_program_rules(raw_text: str) -> ScopeRules:
 
     section_headers = {
         "in_scope": [
+            r"^in:",
             r"^#*\s*in[\s_-]scope",
             r"^#*\s*eligible\s*targets?",
             r"^#*\s*scope",
@@ -268,6 +290,7 @@ def parse_program_rules(raw_text: str) -> ScopeRules:
             r"^#*\s*assets?\s*/\s*in[\s_-]scope"
         ],
         "out_scope": [
+            r"^out:",
             r"^#*\s*out[\s_-]of[\s_-]scope",
             r"^#*\s*out[\s_-]scope",
             r"^#*\s*exclusions?",
@@ -338,7 +361,7 @@ def parse_program_rules(raw_text: str) -> ScopeRules:
         # Extract targets if in scope/out scope sections
         if target_text_to_scan and current_section in ("in_scope", "out_scope"):
             # Strip list bullets, backticks, pipes, and numbered list prefixes (e.g. '1. ')
-            clean_text = re.sub(r"^[*\-+|\s`]+|^\d+\.\s+", "", target_text_to_scan)
+            clean_text = re.sub(r"^(?:\*\s+|[\-+|\s`]+|\d+\.\s+)", "", target_text_to_scan)
             matches = target_regex.findall(clean_text)
             for m in matches:
                 m_clean = m.strip("`'\",;|()[]{}")
@@ -354,13 +377,6 @@ def parse_program_rules(raw_text: str) -> ScopeRules:
                 elif current_section == "out_scope":
                     if m_clean not in out_scope:
                         out_scope.append(m_clean)
-
-    # If no section was explicitly found, extract all valid domains into in_scope
-    if not in_scope and not out_scope:
-        for match in target_regex.findall(raw_text):
-            m_clean = match.strip("`'\",;|()[]{}")
-            if m_clean and len(m_clean) >= 3 and m_clean not in in_scope:
-                in_scope.append(m_clean)
 
     return ScopeRules(
         in_scope=in_scope,

@@ -24,8 +24,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import os
-import shutil
-from pathlib import Path
 import re
 from typing import Dict, Any, List, Optional, Callable
 from urllib.parse import urlparse
@@ -33,7 +31,7 @@ from urllib.parse import urlparse
 import hashlib
 
 from hellhound.core.scope import ScopeRules, parse_program_rules
-from hellhound.core.rotation import rotate_if_needed
+from hellhound.core.storage import save_json
 
 
 def hash_auth_value(value: str) -> str:
@@ -44,18 +42,13 @@ def hash_auth_value(value: str) -> str:
 
 
 def redact_sensitive_dict_keys(d: Any) -> Any:
-    """Recursively walks a dict/list structure and replaces sensitive keys with hashed values."""
+    """Recursively walks a dict/list structure and redacts sensitive fields."""
     if isinstance(d, dict):
         new_d = {}
         for k, v in d.items():
             k_lower = str(k).lower()
             if any(s in k_lower for s in ("cookie", "auth", "token", "key", "secret", "password")):
-                if isinstance(v, str):
-                    new_d[k] = hash_auth_value(v) if v else ""
-                elif isinstance(v, dict):
-                    new_d[k] = redact_sensitive_dict_keys(v)
-                else:
-                    new_d[k] = "********"
+                new_d[k] = "[redacted]"
             else:
                 new_d[k] = redact_sensitive_dict_keys(v)
         return new_d
@@ -68,7 +61,9 @@ def redact_sensitive_dict_keys(d: Any) -> Any:
 def _get_targets_dir() -> str:
     from hellhound.core.ai_utils import CONFIG_DIR  # single source of truth for the state dir
     base = str(CONFIG_DIR / "targets")
-    os.makedirs(base, exist_ok=True)
+    if os.path.islink(base):
+        raise ValueError("Refusing symlinked targets folder")
+    os.makedirs(base, mode=0o700, exist_ok=True)
     return base
 
 
@@ -139,7 +134,7 @@ class Target:
             "created_at": self.created_at,
             "last_active": self.last_active,
             "notes": self.notes,
-            "findings": self.findings,
+            "findings": redact_sensitive_dict_keys(self.findings),
             "state": redact_sensitive_dict_keys(self.state),
             "host": self.host,
             "program": self.program,
@@ -181,7 +176,9 @@ class Target:
 def get_target_path(target_name: str) -> str:
     safe_name = sanitize_target_name(target_name)
     target_dir = os.path.join(_get_targets_dir(), safe_name)
-    os.makedirs(target_dir, exist_ok=True)
+    if os.path.islink(target_dir):
+        raise ValueError("Refusing symlinked target folder")
+    os.makedirs(target_dir, mode=0o700, exist_ok=True)
     return os.path.join(target_dir, "task.json")
 
 
@@ -194,13 +191,8 @@ _SAVE_LOCK = _threading.Lock()  # serialize task.json writes so concurrent
 def save_target(target: Target) -> None:
     target.last_active = datetime.now(timezone.utc).isoformat()
     path = get_target_path(target.name)
-    try:
-        with _SAVE_LOCK:
-            rotate_if_needed(Path(path))
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(target.to_dict(), f, indent=2, ensure_ascii=False)
-    except Exception as e:
-        print(f"[!] Warning: Failed to persist target {target.name}: {e}")
+    with _SAVE_LOCK:
+        save_json(path, target.to_dict())
 
 
 def create_or_load_target(name: str) -> Target:
@@ -208,19 +200,25 @@ def create_or_load_target(name: str) -> Target:
     safe_name = sanitize_target_name(name)
     path = get_target_path(safe_name)
 
+    if os.path.islink(path):
+        raise ValueError("Refusing symlinked target state")
     if os.path.exists(path):
         try:
+            if os.stat(path).st_mode & 0o077:
+                os.chmod(path, 0o600)
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 loaded = Target.from_dict(data)
+                if not isinstance(data, dict) or loaded.name != safe_name:
+                    raise ValueError("Target identity mismatch")
                 if not loaded.host and raw_host:
                     # Backfill: target was saved before the `host` field
                     # existed (or was created some other way without it).
                     loaded.host = raw_host
                     save_target(loaded)
                 return loaded
-        except Exception as e:
-            print(f"[!] Warning: Failed to load target {safe_name} from disk (corrupted JSON?): {e}")
+        except (ValueError, TypeError, OSError, AttributeError) as exc:
+            raise ValueError(f"Cannot read saved target {safe_name}. Restore its file before continuing.") from exc
 
     # Create new target with clean empty scope
     target = Target(name=safe_name, host=raw_host)
@@ -232,12 +230,6 @@ def set_scope(target: Target, raw_text: str, model_call: Optional[Callable] = No
     """Updates the target scope rules from raw text or markdown program rules."""
     target.scope_raw = raw_text
     target.scope_rules = parse_program_rules(raw_text)
-
-    # If in_scope was empty, add the target domain by default
-    if not target.scope_rules.in_scope and target.name and "." in target.name:
-        clean_name = target.name.lstrip("*.")
-        target.scope_rules.in_scope.append(f"*.{clean_name}")
-        target.scope_rules.in_scope.append(clean_name)
 
     in_count = len(target.scope_rules.in_scope)
     out_count = len(target.scope_rules.out_scope)
@@ -254,7 +246,7 @@ def list_targets(exclude_default: bool = True) -> List[str]:
     if not os.path.exists(base):
         return []
     for entry in os.listdir(base):
-        if exclude_default and (entry == "default" or entry in STOPWORDS or "." not in entry):
+        if sanitize_target_name(entry) != entry or (exclude_default and (entry == "default" or entry in STOPWORDS)):
             continue
         task_file = os.path.join(base, entry, "task.json")
         if os.path.isfile(task_file):
@@ -266,21 +258,3 @@ def list_targets(exclude_default: bool = True) -> List[str]:
     # Sort most recently modified first
     targets_with_time.sort(key=lambda x: x[1], reverse=True)
     return [t[0] for t in targets_with_time]
-
-
-# ══════════════════════════════════════════════════════════════════════════
-# PROGRAM / ENGAGEMENT GROUPING
-# ══════════════════════════════════════════════════════════════════════════
-#
-# A bug-bounty PROGRAM (e.g. "AGOV") typically ships with several in-scope
-# domains, each of which needs its own independent Target (own findings,
-# own session/auth state, own curl history) — but they're one engagement,
-# sharing one scope and one "which domains am I allowed to touch" answer.
-# Before this, /target <domain> only ever created a flat, disconnected
-# target with no relationship to any other domain from the same program,
-# and there was no way to apply one scope update to every domain in a
-# program at once — setting scope under a program name ended up replacing
-# that one target's identity instead of fanning out to its domains. This
-# section stores one program.json per program (its own scope_raw/
-# scope_rules, plus the list of target names that belong to it) and keeps
-# every attached Target's own scope_rules in sync with it.

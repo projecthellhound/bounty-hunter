@@ -71,15 +71,8 @@ def _execute_port_scan(args: Dict[str, Any], target: Target, emit: Any) -> Dict[
     ports = str(args.get("ports", "top-100")).strip().lower()
     exclude_ports = args.get("exclude_ports")
 
-    # RoE-aware rate limiting — a port sweep is active traffic ON the target, so
-    # keep it polite by default and crawl on a fragile/strict program. `rate` is
-    # naabu's packets/sec; caller can override, else we pick from the RoE flags.
-    rules = getattr(target, "scope_rules", None)
-    disallowed = set(getattr(rules, "disallowed", []) or [])
-    _gentle = bool(disallowed & {"no-rate-limit-testing", "no-dos", "no-automated-scanners"})
-    rate = args.get("rate")
-    if rate is None:
-        rate = 150 if _gentle else 1000
+    # Keep a conservative cap independent of model-supplied arguments.
+    rate = 4
 
     cmd = [binary, "-j", "-silent", "-rate", str(int(rate))]
     if ports in ("top-100", "top100", "100"):

@@ -15,17 +15,8 @@
 """
 hellhound/core/tui.py — Textual full-screen interactive terminal.
 
-A real full-screen TUI: a scrollable transcript in the middle, a pinned
-input at the bottom, and — the whole point — every tool call rendered as a
-clickable, collapsible card that shows the REAL request/response (so you can
-finally see exactly what a `curl` sent and got back, not just "a tool ran").
-
-This module is the SHELL, not the brain. It reuses the exact same agent loop
-(`Agent.handle_message`) and slash-command dispatch (`commands.dispatch`) the
-classic REPL uses; it just renders their `emit`/`on_token` callbacks as
-widgets instead of printing to scrollback. The classic prompt_toolkit UI
-stays available as a fallback (set HELLHOUND_CLASSIC_UI=1, or it is used
-automatically if this TUI fails to start).
+The terminal renders conversation history, local commands and tool cards.
+The agent owns model calls and the authorization policy.
 
 Threading model: the agent turn runs in a Textual worker thread (it's a long,
 blocking, network-bound call). Every emit/token callback fires on that worker
@@ -40,7 +31,7 @@ import re
 import threading
 import time
 from functools import partial
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from rich.markup import escape as _rich_escape
 
@@ -52,7 +43,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.content import Content
 from textual.message import Message
 from textual.screen import ModalScreen
-from textual.widgets import Button, Collapsible, Footer, Markdown, OptionList, Static, TextArea
+from textual.widgets import Checkbox, Input, Select, Button, Collapsible, Footer, Markdown, OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
 from hellhound.core.emit import PlainEmit
@@ -565,10 +556,11 @@ class FindingCard(Collapsible):
     """One recorded finding as a collapsible card — severity-tagged title,
     expands to target + note + the captured repro evidence."""
 
-    def __init__(self, finding: Dict[str, Any]) -> None:
+    def __init__(self, finding: Dict[str, Any], number: int) -> None:
         sev = str(finding.get("severity", "info")).lower().strip() or "info"
         color = _SEV_COLOR.get(sev, "#848b97")
         title = str(finding.get("type") or finding.get("kind") or "finding")
+        title = f"#{number} · {finding.get('status', 'draft')} · {title}"
         tgt = str(finding.get("target") or "")
         note = str(finding.get("note") or "")
         evidence = finding.get("raw_evidence") or []
@@ -581,8 +573,8 @@ class FindingCard(Collapsible):
             body_lines.append(f"\n{_rich_escape(note)}")
         if isinstance(evidence, list) and evidence:
             body_lines.append("\n[#848b97]Evidence:[/]")
-            for e in evidence[:6]:
-                body_lines.append(f"[#6b7280]{_rich_escape(str(e)[:400])}[/]")
+            for e in evidence:
+                body_lines.append(f"[#6b7280]{_rich_escape(str(e))}[/]")
         body = Static(Content.from_markup("\n".join(body_lines) or "[dim](no detail recorded)[/dim]"),
                       markup=True)
         super().__init__(body, title=label, collapsed=True)
@@ -613,10 +605,10 @@ class FindingsScreen(ModalScreen):
 
     def compose(self) -> ComposeResult:
         from textual.containers import Vertical
-        ordered = sorted(self._findings,
-                         key=lambda f: _SEV_ORDER.get(str(f.get("severity", "info")).lower(), 5))
+        ordered = sorted(enumerate(self._findings, 1),
+                         key=lambda pair: _SEV_ORDER.get(str(pair[1].get("severity", "info")).lower(), 5))
         counts: Dict[str, int] = {}
-        for f in ordered:
+        for _, f in ordered:
             s = str(f.get("severity", "info")).lower()
             counts[s] = counts.get(s, 0) + 1
         chips = "  ".join(
@@ -631,9 +623,9 @@ class FindingsScreen(ModalScreen):
                 id="findings-head", markup=True)
             with VerticalScroll(id="findings-body"):
                 if not ordered:
-                    yield Static("[dim]No findings recorded for this target yet.[/dim]", markup=True)
-                for f in ordered:
-                    yield FindingCard(f)
+                    yield Static("[dim]No findings yet. Use /findings add <severity> <title>.[/dim]", markup=True)
+                for number, f in ordered:
+                    yield FindingCard(f, number)
 
     def action_dismiss_screen(self) -> None:
         self.dismiss(None)
@@ -689,7 +681,7 @@ class SettingsScreen(ModalScreen):
                 f"[white]{_rich_escape(prov)} / {_rich_escape(model or '(default)')}[/white]  "
                 f"[dim]· effort[/dim] [white]{_rich_escape(effort)}[/white]  "
                 f"[dim]· agentic[/dim] [white]{agentic}[/white]\n"
-                f"[dim]click a model, effort, or the agentic toggle · one model drives everything · Esc to close[/dim]")
+                f"[dim]choose the main model, effort and approval mode · Esc to close[/dim]")
 
     def compose(self) -> ComposeResult:
         from textual.containers import Horizontal as _H, Vertical as _V
@@ -723,12 +715,12 @@ class SettingsScreen(ModalScreen):
     def _sync_advisor_note(self) -> None:
         on = bool(self._cfg.get("advisor_enabled"))
         note = self.query_one("#advisor-note", Static)
-        if on:
-            note.update(Content.from_markup(
-                "[#848b97]advisor = synthesizer tier · executor = orchestrator tier — set each with "
-                "[white]/model orchestrator <executor>[/] and [white]/model synthesizer <advisor>[/][/]"))
+        if on and self._cfg.get("agentic_graph"):
+            note.update("Main model writes answers. Set guidance with /model advisor <provider> <model>.")
+        elif on:
+            note.update("Advisor is inactive until agentic mode is enabled.")
         else:
-            note.update(Content.from_markup("[dim]advisor off — one model does everything[/dim]"))
+            note.update("Advisor off — one model chooses tools and writes answers.")
 
     # -- models --
     def _populate_models(self) -> None:
@@ -755,9 +747,9 @@ class SettingsScreen(ModalScreen):
             return
         prov, name = oid.split("|", 1)
         from hellhound.core.commands import _apply_provider
-        from hellhound.core.ai_utils import save_config
         _apply_provider(self._cfg, prov.lower(), name)  # both tiers
-        save_config(self._cfg)
+        if not self._save_settings():
+            return
         self._populate_models()
         self._sync_effort()
         self._refresh_head()
@@ -783,21 +775,23 @@ class SettingsScreen(ModalScreen):
                 f"[#848b97]{_rich_escape(model or 'this model')} has no reasoning-effort knob — effort disabled[/]"))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        from hellhound.core.ai_utils import save_config
         bid = event.button.id or ""
         if bid == "agentic-toggle":
             new = not bool(self._cfg.get("agentic_graph"))
             self._cfg["agentic_graph"] = new
-            save_config(self._cfg)
+            if not self._save_settings():
+                return
             b = self.query_one("#agentic-toggle", Button)
             b.label = f"agentic: {'on' if new else 'off'}"
             b.variant = "success" if new else "default"
             self._refresh_head()
+            self._sync_advisor_note()
             return
         if bid == "advisor-toggle":
             new = not bool(self._cfg.get("advisor_enabled"))
             self._cfg["advisor_enabled"] = new
-            save_config(self._cfg)
+            if not self._save_settings():
+                return
             b = self.query_one("#advisor-toggle", Button)
             b.label = f"advisor: {'on' if new else 'off'}"
             b.variant = "success" if new else "default"
@@ -809,14 +803,98 @@ class SettingsScreen(ModalScreen):
         if lvl not in _EFFORT_LEVELS or not self._reasoning_ok():
             return
         self._cfg["effort_level"] = lvl
-        save_config(self._cfg)
+        if not self._save_settings():
+            return
         self._sync_effort()
         self._refresh_head()
+
+    def _save_settings(self):
+        from hellhound.core.ai_utils import save_config, load_config
+        if save_config(self._cfg):
+            return True
+        self._cfg = load_config()
+        self.notify("Settings could not be saved", severity="error")
+        return False
 
     def _refresh_head(self) -> None:
         self.query_one("#settings-head", Static).update(Content.from_markup(self._head_markup()))
 
     def action_dismiss_screen(self) -> None:
+        self.dismiss(None)
+
+
+class SetupScreen(ModalScreen):
+    """Configure a main model without sending a prompt or authorizing a target."""
+    DEFAULT_CSS = """
+    SetupScreen { align: center middle; background: $background 70%; }
+    SetupScreen > VerticalScroll { width: 70; height: 22; padding: 1 2; background: $surface; }
+    SetupScreen Button { margin-top: 1; }
+    """
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def compose(self):
+        from hellhound.core.commands import _LLM_PROVIDERS
+        from hellhound.core.ai_utils import load_config
+        cfg = load_config()
+        prov = cfg.get("orchestrator_provider", "ollama")
+        with VerticalScroll():
+            yield Static("Beast Community · Choose your main model")
+            yield Static("Cloud providers receive your prompts and tool results.")
+            yield Select([(p, p) for p in _LLM_PROVIDERS], value=prov if prov in _LLM_PROVIDERS else "ollama",
+                         allow_blank=False, id="setup-provider")
+            yield Input(placeholder="Model ID (blank for provider default)", id="setup-model")
+            yield Checkbox("Ask before active tools (agentic mode)", value=bool(cfg.get("agentic_graph")),
+                           id="setup-approval")
+            yield Static("Save to continue to key entry if needed. Esc cancels. No target is authorized here.")
+            yield Button("Save settings", id="setup-save", variant="primary")
+
+    def on_button_pressed(self, event):
+        if event.button.id != "setup-save":
+            return
+        from hellhound.core.ai_utils import load_config, save_config
+        from hellhound.core.commands import _apply_provider, _has_key
+        cfg = load_config()
+        provider = self.query_one("#setup-provider", Select).value
+        model = self.query_one("#setup-model", Input).value.strip()
+        _apply_provider(cfg, provider, model or None, ("orchestrator",))
+        cfg["main_configured"] = True
+        cfg["agentic_graph"] = self.query_one("#setup-approval", Checkbox).value
+        if not save_config(cfg):
+            self.notify("Cannot save settings. Check /doctor.", severity="error")
+            return
+        self.dismiss((provider, not _has_key(cfg, provider)))
+
+    def action_cancel(self):
+        self.dismiss(None)
+
+
+class KeyScreen(ModalScreen):
+    """Enter an API key outside the conversation and command history."""
+    DEFAULT_CSS = """
+    KeyScreen { align: center middle; background: $background 70%; }
+    KeyScreen > VerticalScroll { width: 64; height: 9; padding: 1 2; background: $surface; }
+    """
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def __init__(self, provider, keyring=False):
+        super().__init__()
+        self.provider = provider
+        self.keyring = keyring
+
+    def compose(self):
+        with VerticalScroll():
+            yield Static(f"{self.provider} API key", markup=False)
+            yield Input(password=True, placeholder="Paste key and press Enter")
+            yield Static("Stored in OS keyring. Esc cancels." if self.keyring else "Stored in local config. Esc cancels.")
+
+    def on_mount(self):
+        self.query_one(Input).focus()
+
+    def on_input_submitted(self, event):
+        event.stop()
+        self.dismiss(event.value.strip())
+
+    def action_cancel(self):
         self.dismiss(None)
 
 
@@ -874,7 +952,7 @@ class ApprovalScreen(ModalScreen):
 class SlashCommandProvider(Provider):
     """Feeds every registered hellhound slash command into Textual's Ctrl+P
     palette — fuzzy-search by name/description, pick one and it drops into the
-    prompt ready for args (so /scope, /program switch, etc. are discoverable
+    prompt ready for args (so /scope, /sessions, etc. are discoverable
     without memorizing them)."""
 
     async def search(self, query: str) -> Hits:
@@ -939,6 +1017,7 @@ class HellhoundApp(App):
         # prompt editor holds focus — Ctrl+Y must always copy the last result.
         Binding("ctrl+y", "copy_last", "Copy last result", show=False, priority=True),
         Binding("ctrl+b", "toggle_sidepanel", "Toggle live panel", show=False),
+        Binding("ctrl+f", "show_findings", "Findings", show=True, priority=True),
         Binding("ctrl+s", "open_settings", "Settings", show=True),
         # Classic clear-screen. priority so it wins over the TextArea even while the
         # prompt editor holds focus (it always does). `clear` / `/clear` typed at
@@ -978,6 +1057,7 @@ class HellhoundApp(App):
         self._assistant_buf = ""                         # accumulated reply text
         self._last_md_flush = 0.0                        # throttle timestamp
         self._sugg_nav = False  # True once the user arrow-navigates the dropdown
+        self._command_context = {}
         self._input_history: list = []   # submitted inputs, oldest-first (shell-style ↑/↓ recall)
         self._hist_pos: Optional[int] = None
 
@@ -1009,16 +1089,9 @@ class HellhoundApp(App):
             self._dispatch_fn = _dispatch
         self.query_one("#baninfo", Static).update(self._banner_info())
         self.query_one("#prompt", PromptArea).focus()
-        # Soft, opt-in resume hint — we start FRESH, but if you were mid-
-        # engagement last time, offer the one command to pick it back up.
-        if not self._initial_target:
-            _lp = _last_program()
-            if _lp:
-                _prog, _tgt = _lp
-                self.add_log_line(
-                    f"[dim]Last session: program [bold]{_rich_escape(_prog)}[/bold] on "
-                    f"[bold]{_rich_escape(_tgt)}[/bold]. Run [bold]/program select {_rich_escape(_prog)}[/bold] "
-                    f"to resume it, or just start typing for a fresh session.[/dim]")
+        from hellhound.core.ai_utils import CONFIG_FILE
+        if not CONFIG_FILE.exists():
+            self.add_log_line("[dim]First run · /setup to configure your model · /doctor for local checks · Ctrl+S for settings[/dim]")
         self._check_ai_ready()
 
     @work(thread=True, exclusive=False)
@@ -1030,7 +1103,7 @@ class HellhoundApp(App):
             return
         msg = ("[bold orange1][!][/bold orange1] No AI is fully configured yet — "
                + "; ".join(issues)
-               + ". Set one with [bold red]/model[/bold red] (or [bold red]/model set-key <provider> <key>[/bold red]); "
+               + ". Set one with [bold red]/model[/bold red] (or [bold red]/apikey <provider>[/bold red]); "
                "until then hunting turns can't run.")
         try:
             self.call_from_thread(self.add_log_line, msg)
@@ -1068,17 +1141,11 @@ class HellhoundApp(App):
         try:
             from hellhound.core.ai_utils import load_config
             cfg = load_config()
-            model = str(cfg.get("ai_model", "") or "")
+            model = str(cfg.get("orchestrator_model") or cfg.get("ai_model") or "")
             if len(model) > 26:
                 model = model[:23] + "…"
-            provider = str(cfg.get("ai_provider", "") or "").capitalize()
+            provider = str(cfg.get("orchestrator_provider") or cfg.get("ai_provider") or "").capitalize()
             handle = str(cfg.get("researcher_handle", "") or "")
-        except Exception:
-            pass
-
-        finding_count = 0
-        try:
-            finding_count = len(self._agent.target.findings or [])
         except Exception:
             pass
 
@@ -1096,7 +1163,7 @@ class HellhoundApp(App):
             target_line = f"[red]Target:[/red] {prog_str}  [dim]·[/dim] {scope_str}"
         who = (f"{model} ({provider})" if model else "—") + (f" · @{handle}" if handle else "")
         lines = [
-            "[bold red]Beast[/bold red] [dim]· AI bug-bounty hunter[/dim]",
+            "[bold red]Beast[/bold red] [dim]· AI Bug Bounty Hunter[/dim]",
             f"[red]Model:[/red] [white]{_rich_escape(who)}[/white]",
             target_line,
             "[dim]Type[/dim] [bold red]/[/bold red] [dim]for commands · Ctrl+P palette · ↑↓ history · Ctrl+Y copy · Esc cancel · Ctrl+Q quit[/dim]",
@@ -1438,6 +1505,13 @@ class HellhoundApp(App):
             box.update_for(line)  # cascade (e.g. /scope -> its subcommands)
 
     # -- input handling --
+    def _store_key(self, provider, key, keyring=False):
+        if key:
+            from hellhound.core.commands import _cmd_apikey
+            result = _cmd_apikey([provider, key], {}, None, keyring=keyring)
+            self.add_log_line(_rich_escape(result["response"]))
+            self.refresh_banner()
+
     def on_prompt_area_submitted(self, event: "PromptArea.Submitted") -> None:
         # Enter behavior (matches the classic completer):
         #  - still typing the COMMAND NAME (one "/token", not yet an exact
@@ -1482,9 +1556,48 @@ class HellhoundApp(App):
             self.action_clear_transcript()
             return
 
+        if line.lower() in ("setup", "/setup"):
+            self.query_one("#prompt", PromptArea).value = ""
+
+            def configured(result):
+                if result is None:
+                    return
+                provider, needs_key = result
+                self.refresh_banner()
+                self.add_log_line("Settings saved. Use /target to open a workspace and /scope to review authorization.")
+                if needs_key:
+                    self.push_screen(KeyScreen(provider), callback=lambda key: self._store_key(provider, key))
+
+            self.push_screen(SetupScreen(), callback=configured)
+            return
+
+        # Never pass credential commands through transcript, history or AI routing.
+        key_cmd = re.match(r"^/?(?:apikey|set-key|model\s+set-?key)(?:\s|$)", line, re.I)
+        if key_cmd:
+            self.query_one("#prompt", PromptArea).value = ""
+            from hellhound.core.commands import _PROVIDER_ENV
+            fields = line[key_cmd.end():].split()
+            if not fields or fields[0].lower() not in _PROVIDER_ENV:
+                self.add_log_line("Use /apikey followed by nvidia, openai, anthropic or gemini.")
+                return
+            provider = fields[0].lower()
+
+            keyring = fields[1:] == ["--keyring"]
+
+            def store_key(key):
+                self._store_key(provider, key, keyring)
+            if len(fields) == 1 or keyring:
+                self.push_screen(KeyScreen(provider, keyring), callback=store_key)
+            elif len(fields) == 2:
+                store_key(fields[1])
+            else:
+                self.add_log_line("Use /apikey with a provider name for masked entry.")
+            return
+
         # Record for shell-style ↑/↓ recall (skip consecutive dupes), and reset
         # the history cursor so the next ↑ starts from the newest entry.
-        if not self._input_history or self._input_history[-1] != line:
+        private_note = line.split()[0].lower() == "/findings" and len(line.split()) > 1
+        if not private_note and (not self._input_history or self._input_history[-1] != line):
             self._input_history.append(line)
         self._hist_pos = None
 
@@ -1493,7 +1606,7 @@ class HellhoundApp(App):
         if box is not None:
             box.update_for("")  # clear/hide dropdown
         inp.disabled = True
-        self.add_user_message(line)
+        self.add_user_message("/findings" if private_note else line)
         self._cancel_event = threading.Event()
         try:
             # A slash command runs locally (dispatch, no model) — pin a plain
@@ -1581,7 +1694,7 @@ class HellhoundApp(App):
         args rather than firing blind (most commands take arguments)."""
         try:
             inp = self.query_one("#prompt", PromptArea)
-            inp.value = command_name + " "
+            inp.value = "/" + command_name.lstrip("/") + " "
             inp.focus()
             inp.cursor_position = len(inp.value)
         except Exception:
@@ -1638,69 +1751,29 @@ class HellhoundApp(App):
         try:
             if _looks_like_command(line):
                 cmd_line = line if line.startswith("/") else "/" + line
-                session_ctx = {
-                    "target": self._agent.target.name,
-                    "scope_rules": self._agent.target.scope_rules,
-                    "options": {},
-                }
-                res = self._dispatch_fn(cmd_line, session_ctx, emit, on_token=on_token, cancel_check=self._cancel_event.is_set)
+                session_ctx = self._command_context
+                session_ctx.update(target=self._agent.target.name, history=self._agent.history)
+                res = self._dispatch_fn(cmd_line, session_ctx, emit, on_token=on_token,
+                                        cancel_check=self._cancel_event.is_set)
                 if isinstance(res, dict):
                     final_text = res.get("advice") or res.get("response")
+                    if res.get("reload"):
+                        self._agent.set_target(session_ctx["target"])
+                    if "history" in res:
+                        self._agent.history = res["history"]
+                    session_ctx.pop("history", None)
                 elif isinstance(res, str):
                     final_text = res
-                if session_ctx.get("target"):
-                    try:
-                        self._agent.set_target(session_ctx["target"])
-                    except Exception:
-                        pass
-            elif _looks_autonomous_msg(line):
-                # Plain message that clearly asks for a hands-off, run-to-
-                # completion engagement — route through dispatch, whose plain-NL
-                # path applies the same auto-continuation loop as /hunt (keeps
-                # going class by class instead of stopping after the first batch).
-                session_ctx = {
-                    "target": self._agent.target.name,
-                    "scope_rules": self._agent.target.scope_rules,
-                    "options": {},
-                }
-                res = self._dispatch_fn(line, session_ctx, emit, on_token=on_token, cancel_check=self._cancel_event.is_set)
-                if isinstance(res, dict):
-                    final_text = res.get("response") or res.get("advice")
-                elif isinstance(res, str):
-                    final_text = res
-                if session_ctx.get("target") and session_ctx["target"] != "default":
-                    try:
-                        self._agent.set_target(session_ctx["target"])
-                    except Exception:
-                        pass
+            elif self._command_context.get("pending"):
+                final_text = "Review the scope preview with /scope confirm or discard it with /scope cancel first."
+                self.call_from_thread(self.finalize_assistant_message, final_text)
             else:
-                next_input = line
-                while True:
-                    session_ctx = {
-                        "target": self._agent.target.name,
-                        "scope_rules": self._agent.target.scope_rules,
-                    }
-                    final_text = self._agent.handle_message(
-                        next_input,
-                        session_context=session_ctx,
-                        emit=emit,
-                        on_token=on_token,
-                        cancel_check=self._cancel_event.is_set,
-                        on_approval=self._approval_resolver,
-                    )
-                    if session_ctx.get("target") and session_ctx["target"] != "default":
-                        try:
-                            self._agent.set_target(session_ctx["target"])
-                        except Exception:
-                            pass
-                    self.call_from_thread(self.finalize_assistant_message, final_text)
-                    if self._cancel_event.is_set():
-                        break
-                    if not getattr(self._agent, "_last_turn_auto_continue", False):
-                        break
-                    next_input = "continue"
-                    self.call_from_thread(self.add_log_line, "[dim][*] Still mid-investigation — continuing on its own…[/dim]")
-                    self.call_from_thread(self.new_assistant_message)
+                final_text = self._agent.handle_message(
+                    line, session_context={"target": self._agent.target.name},
+                    emit=emit, on_token=on_token, cancel_check=self._cancel_event.is_set,
+                    on_approval=self._approval_resolver,
+                )
+                self.call_from_thread(self.finalize_assistant_message, final_text)
         except Exception as e:  # never let a turn crash the whole app
             self.call_from_thread(self.add_log_line, f"[bold red][✗][/bold red] turn error: {type(e).__name__}: {e}")
         finally:
@@ -1755,32 +1828,26 @@ def _ai_readiness() -> List[str]:
         return issues
     api_keys = cfg.get("api_keys", {}) if isinstance(cfg.get("api_keys"), dict) else {}
     checked = set()
-    for role in ("orchestrator", "synthesizer"):
+    roles = ["orchestrator"]
+    if cfg.get("agentic_graph") and cfg.get("advisor_enabled"):
+        roles.append("synthesizer")
+    for role in roles:
         prov = str(cfg.get(f"{role}_provider") or cfg.get("ai_provider") or "ollama").lower()
         if prov in checked:
             continue
         checked.add(prov)
+        label = "main" if role == "orchestrator" else "advisor"
         if prov == "ollama":
             try:
                 import requests as _rq
                 _rq.get("http://localhost:11434/api/tags", timeout=1.5)
             except Exception:
-                issues.append(f"{role}: local Ollama isn't reachable on :11434 (start it, or `/model {role} <cloud-provider> <model>`)")
+                issues.append(f"{label}: local Ollama isn't reachable on :11434 (start it, or `/model {label} <cloud-provider> <model>`)")
         else:
-            key = api_keys.get(prov) or os.environ.get(f"{prov.upper()}_API_KEY")
+            key = api_keys.get(prov) or prov in cfg.get("keyring_providers", []) or os.environ.get(f"{prov.upper()}_API_KEY")
             if not key:
-                issues.append(f"{role}: no {prov} API key set (`/model set-key {prov} <key>`)")
+                issues.append(f"{label}: no {prov} API key set (`/apikey {prov}`)")
     return issues
-
-
-def _looks_autonomous_msg(line: str) -> bool:
-    """Plain message that asks for a hands-off run-to-completion engagement —
-    routed through dispatch's auto-continuation loop (same as /hunt)."""
-    try:
-        from hellhound.core.commands import _looks_autonomous
-        return _looks_autonomous(line)
-    except Exception:
-        return False
 
 
 def _looks_like_command(line: str) -> bool:
@@ -1795,23 +1862,6 @@ def _looks_like_command(line: str) -> bool:
     except Exception:
         pass
     return False
-
-
-def _last_program() -> Optional[tuple]:
-    """The program/target you last selected (if any), from config. Used ONLY to
-    show a soft 'resume?' hint at launch — the TUI deliberately starts FRESH
-    (default target, nothing scoped), like opening a new chat, so just asking a
-    question never drops you into yesterday's engagement. Resuming is opt-in:
-    the hint tells you the /program select command to run if you want it."""
-    try:
-        from hellhound.core.ai_utils import load_config
-        cfg = load_config()
-        prog, tgt = cfg.get("active_program"), cfg.get("active_target")
-        if prog and tgt:
-            return (prog, tgt)
-    except Exception:
-        pass
-    return None
 
 
 def start_tui_session(initial_target: Optional[str] = None) -> None:

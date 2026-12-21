@@ -1,12 +1,13 @@
 <div align="center">
 
-<img src="Images/hellhound.gif" alt="Beast — Bounty Hunter" width="100%"/>
+# Beast — AI Bug Bounty Hunter
 
-# Beast — Community Edition
+### A free, open-source agentic AI for bug hunting in your terminal
 
-### Your AI recon partner for bug-bounty hunting — maps the attack surface, then helps you hit it.
+**Give Beast a question. Watch it choose tools, read the results and decide what to do next.**<br>
+Run it locally with Ollama or bring your own model.
 
-<sub><b>asset discovery → probe → fingerprint → map</b> &nbsp;·&nbsp; then <b>writes you the payloads & scripts</b> to test what it found &nbsp;·&nbsp; driven by <b>your own LLM</b> &nbsp;·&nbsp; runs <b>free</b> on NVIDIA NIM or local Ollama</sub>
+[Get started](#install) · [See the workflow](#a-hunt-in-beast) · [Use the Claude plugin](#use-beast-as-a-claude-plugin) · [Contribute](#contributing)
 
 [![CI](https://github.com/projecthellhound/bounty-hunter/actions/workflows/ci.yml/badge.svg)](https://github.com/projecthellhound/bounty-hunter/actions/workflows/ci.yml)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg?style=flat-square)](LICENSE)
@@ -15,54 +16,25 @@
 <img src="https://img.shields.io/badge/AI-Ollama%20%7C%20NVIDIA%20NIM%20%7C%20Claude%20%7C%20Gemini%20%7C%20OpenAI-red?style=flat-square" alt="AI"/>
 <img src="https://img.shields.io/badge/Recon-Subfinder%20%7C%20HTTPX%20%7C%20Naabu%20%7C%20Katana%20%7C%20FFUF%20%7C%20DNSX-orange?style=flat-square" alt="Toolchain"/>
 
+<img src="Images/hellhound.gif" alt="Beast terminal demo" width="100%"/>
+
 </div>
 
 ---
 
-## Why Beast
+## A hunt in Beast
 
-Most recon tools dump a wall of hosts and leave you to make sense of it. **Beast is an agent.**
-You talk to it in plain language; it drives a real recon toolchain, keeps a live model of the
-target's attack surface, and explains what matters — then it goes a step further:
+> “From the results we just saw, what can I back up with evidence? What’s still a guess?”
 
-> **It doesn't just find the surface — it helps you test it.** Spot an interesting parameter? Ask
-> *"give me a fuzzing script for this endpoint"* or *"write a payload to try for this reflected
-> value"* and Beast writes it for you to run in your own authorized testing. Like a coding
-> assistant that happens to know offensive security.
+Ask in plain English. Beast works through the question one tool call at a time. You can inspect
+the results in the terminal, ask a follow-up, and save the conversation for tomorrow. Turn on
+**agentic mode** in **Ctrl+S** to review active tool calls before they run.
 
-Beast **runs** reconnaissance for you (scoped, in code), and **assists** with everything around it —
-payloads, custom scripts, PoCs, technique explanations, next-step suggestions. What it won't do is
-fire exploits at the target itself or touch anything out of scope; that stays your call, in your
-engagement.
+**You decide what counts as a finding.** Keep your notes and evidence alongside the target,
+then export a report that separates your findings from the model’s interpretation.
 
----
-
-## Why not just use Claude Code — or any AI with a shell?
-
-Fair question — a general coding AI with shell access *will* run recon commands for you. The
-difference is everything that keeps you safe and effective on a real program:
-
-- **It won't touch anything out of scope — ever.** Point a generic shell-AI at a target and it does
-  whatever the prompt leads to, including firing a request at a host you aren't authorized to test.
-  On a bug-bounty program, one out-of-scope request can get you removed — or into legal trouble.
-  Beast checks **every** call against your scope *in code* and refuses before a packet leaves. A
-  shell is only safe if it's behind that gate; ungated, it's exactly the risk. That guarantee is the
-  whole reason Beast exists.
-- **It's a recon agent, not a command runner.** Beast already knows the toolchain (`subfinder`,
-  `httpx`, `naabu`, `katana`, `ffuf`, `gau`/`gf`, `waymore`…), drives it in the right order, feeds
-  each result into the next step, and keeps a live, scoped model of the attack surface — instead of
-  you prompting one command at a time.
-- **It won't hammer a live target.** A per-host rate limiter, circuit breaker, and dedup guard wrap
-  every call, so you don't get yourself rate-limited or flagged. A raw shell has none of that.
-- **It remembers the target.** Hosts, tech, open ports, parameters, secrets, and crawl trees persist
-  across the session and get reused — no re-pasting context every turn.
-- **It helps you attack, on your terms.** It writes the payloads, scripts, and PoCs for the leads it
-  found — for *you* to run in *your* authorized engagement — rather than firing exploits itself.
-
-Short version: a shell-AI does whatever you type. Beast is purpose-built so that "whatever you type"
-can never leave your authorized scope.
-
----
+I built Beast so other bug hunters could use it for free, see how it works and make it their own.
+You can run the whole conversation locally with Ollama. Cloud providers may charge for usage.
 
 ## What it does
 
@@ -71,43 +43,71 @@ can never leave your authorized scope.
 - **Fingerprinting** — TLS certs, favicon hashes, service identification.
 - **Port & service discovery** — `naabu` port scans, alternate web ports.
 - **Content & parameter discovery** — directory/file enumeration (`ffuf`), hidden-param mining.
-- **Crawling & JS intel** — `katana`, `gf` pattern triage, JS endpoint/secret extraction.
-- **Passive OSINT** — Wayback / waymore / OTX / urlscan / VirusTotal, company intel, cloud assets, dorking.
+- **Crawling & JavaScript** — `katana`, `gf` pattern triage and JavaScript file analysis with `jsluice`.
+- **Passive OSINT** — Wayback / waymore / OTX / urlscan / VirusTotal, company intel, dorking.
 - **Offensive assistance** — generates payloads, scripts, and PoCs for *your* authorized testing.
-- **Real agentic engine** — a **LangGraph** state machine (plan → approve → execute → re-plan),
-  not a prompt wrapper: human-in-the-loop approval for target-hitting tools, reasoning-effort
-  mapped to each provider's *real* API params, and an optional advisor pairing (a strong model
-  strategizes, a cheap one executes). Toggle with `/agentic on`; configure by click in `Ctrl+S`.
-- **Any LLM** — Ollama (local/free), NVIDIA NIM (free credits), Claude, Gemini, OpenAI.
-- **Output** — rendered Markdown in the TUI, plus `/export` to text or JSON.
-
----
-
-## How it works
-
-1. **Set a target** (`/target example.com`). Scope defaults to that host + its subdomains and is
-   enforced in code — a call against anything out of scope is refused before it runs.
-2. **Ask for what you want** in plain language. Your LLM picks the right recon tool, Beast runs it,
-   feeds the result back, and iterates until the surface is mapped.
-3. **Every executed tool is gated** — scope gate, per-host rate limiter, circuit breaker, and a
-   dedup guard wrap each call. Beast only ever *runs* recon tools, only within scope.
-4. **Get a recon brief** in Markdown, `/export` it, and ask Beast to **write the scripts/payloads**
-   to test the leads it found.
+- **Optional agentic mode** — LangGraph manages approval prompts and tool results. Enable it with
+  `/agentic on`. Classic mode is the default and does not prompt before each active tool.
+- **Model providers** — Ollama, NVIDIA NIM, Claude, Gemini and OpenAI.
+- **Findings** — capture evidence, track report status and browse by severity with **Ctrl+F**.
+- **Reports** — export text, JSON, Markdown or HTML for your own review.
 
 ---
 
 ## Install
 
-**Requirements:** Python 3.11+, Linux / macOS / WSL2, and an LLM (a free NVIDIA NIM key or local
-Ollama is enough).
+**Linux, macOS and Windows via WSL2** · Run this in Bash as your regular user. On Windows, use
+your Linux distribution’s terminal. You’ll need Git and either Python 3.11+ with `venv` and
+`pip`, or `uv` to provision Python if it’s missing.
 
 ```bash
-git clone https://github.com/projecthellhound/bounty-hunter.git
-cd bounty-hunter
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt && pip install -e .
+git clone https://github.com/projecthellhound/bounty-hunter.git && bash bounty-hunter/install.sh
+```
+
+Already cloned the repository? Run **`bash install.sh`** from its root. The installer creates
+a private Python environment in `~/.local/share/beast-community/venv`, installs the console,
+MCP server and required Python packages, then checks dependencies and reports missing optional
+binaries. It leaves existing launchers and shell profiles alone. No `sudo` or activation is needed.
+
+**Launch Beast** from any directory. The full path works even if `~/.local/bin` is outside your PATH.
+
+```bash
+~/.local/bin/beast-community
+```
+
+Use `/setup` to choose a model. The model, provider credentials and external reconnaissance tools
+are separate. For the shorter `beast` and `beast-mcp` commands, put `~/.local/bin` on PATH.
+If those names are taken, use `beast-community` and `beast-community-mcp`.
+
+### Check or update an installation
+
+```bash
+~/.local/bin/beast-community --version
+~/.local/bin/beast-community --doctor
+```
+
+The doctor checks local dependencies without running a scan or testing provider credentials.
+On Debian or Ubuntu, including WSL2, a missing `venv` module may require the matching
+`python3-venv` package. For the first install you can select a specific interpreter with
+`PYTHON=python3.12 bash install.sh`.
+
+To update, run `git pull --ff-only && bash install.sh` in your checkout. For optional OS
+credential storage, use `bash install.sh --keyring`. To remove the Python package, run
+`~/.local/share/beast-community/venv/bin/python -m pip uninstall beast-community`.
+That keeps the isolated environment, launcher links and your data under `~/.beast-community`.
+
+<details>
+<summary>Developer install in a project virtual environment</summary>
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[test]'
+python -m pytest -q
 beast
 ```
+
+</details>
 
 **Recon toolchain** — Beast shells out to standard binaries when they're on your `PATH`; missing
 ones are just reported:
@@ -119,57 +119,107 @@ go install github.com/lc/gau/v2/cmd/gau@latest github.com/tomnomnom/gf@latest
 pip install waymore arjun
 ```
 
-**Bring your own AI** — set it from inside `beast` with `/apikey` and `/model`:
+### Docker
 
-| Provider | Cost | Setup |
-|---|---|---|
-| **NVIDIA NIM** — *free to start* | **Free** credits, no GPU | free key at **[build.nvidia.com](https://build.nvidia.com/)** → `/apikey nvidia <key>` |
-| **Claude** | Paid API | `/apikey anthropic <key>` *(optionally `/model anthropic <model>`)* |
-| **Gemini / OpenAI** | Paid API | `/apikey gemini <key>` · `/apikey openai <key>` |
-| **Ollama** | Free, offline | `ollama pull qwen2.5:32b` → `/model ollama qwen2.5:32b` *(32B+ for solid tool-calling)* |
+Build the minimal console image from this repository. It includes Python dependencies. External
+recon binaries and local model servers are separate.
 
-> **New here?** Grab a free NVIDIA key at [build.nvidia.com](https://build.nvidia.com/) — no GPU, no
-> card — browse model IDs at [build.nvidia.com/models](https://build.nvidia.com/models). Keys live in
-> `~/.beast-community/config.json`; only you hold them.
-
-On a fresh install `/apikey <provider> <key>` is enough on its own — **whichever key you store
-first becomes the active provider for both tiers**, whatever it is. NVIDIA is only the default
-suggestion because it's free to start; a Claude user just runs `/apikey anthropic <key>` and the
-whole pipeline routes to Claude. The `/model` step is only for pinning a *specific* model —
-`/model gpt-4o`, `/model claude-opus-4-20250514`, `/model nvidia/nemotron-3-ultra-550b-a55b`;
-the provider is inferred from the id, so you rarely need to name it.
-Run `/model` with no arguments any time to see what's routing **and every model you can reach**:
-
-```
-AI routing
-  orchestrator  nvidia / nvidia/nemotron-3-ultra-550b-a55b
-  synthesizer   nvidia / nvidia/nemotron-3-ultra-550b-a55b
-  keys stored   nvidia
-
-available models (pick any — one key unlocks every id a provider serves):
-  [OLLAMA   ] qwen2.5:32b
-  [NVIDIA   ] nvidia/nemotron-3-ultra-550b-a55b   ← orchestrator, synthesizer
-  [NVIDIA   ] nvidia/nemotron-3.5-lightning-30b-a3b
+```bash
+docker build -t beast-community .
+docker run --rm -it -v beast-community-data:/home/beast/.beast-community beast-community
 ```
 
-Beast runs two tiers — the **orchestrator** picks tools, the **synthesizer** writes the analysis.
-Point them at different providers with `/model orchestrator ollama qwen2.5:32b` (cheap local
-tool-calling) and `/model synthesizer nvidia <model>` (heavy reasoning) if you want.
+### One main model, optional advisor
 
----
+**The main model chooses tools, interprets results and writes the final answer.** One model is
+enough. There is no separate synthesis step. Open **Ctrl+S** to choose a model or use `/model`
+to inspect your settings. Selecting a general model also sets the advisor default.
+
+| Goal | Console command |
+| --- | --- |
+| Use a local model you already have | `/model ollama qwen2.5:32b` |
+| Enter a provider key in a masked prompt | `/apikey nvidia` (also accepts `anthropic`, `gemini` or `openai`) |
+| Choose a cloud model | `/model openai gpt-4o` |
+| Change only the main model | `/model main ollama qwen2.5:32b` |
+| Configure optional guidance | `/model advisor openai gpt-4o` |
+
+On a fresh configuration, the first saved cloud key selects that provider. To use an advisor,
+enable **agentic mode and advisor** in **Ctrl+S**. The advisor gives guidance during the loop.
+The main model still writes the response. The advisor may make additional billable requests and
+receive research context. It stays inactive in classic mode. Older `orchestrator` and
+`synthesizer` settings map to `main` and `advisor` respectively.
 
 ## Quick start
 
-```
-› /target example.com
-› enumerate subdomains, resolve them, and probe the live ones
-› which hosts expose non-standard ports or interesting tech?
-› I see a 'redirect' param on login.example.com — write me a script to test it for open redirect
-› /export json
+The following uses a reserved example domain. Substitute only hosts you are authorized to test.
+
+```text
+/target example.test
+/scope in: example.test *.example.test out: private.example.test
+/scope confirm
+/status
 ```
 
-Type `/` for the palette. Commands: `/target`, `/scope`, `/show`, `/export json|text`,
-`/model`, `/apikey`, `/help`. Everything else is a natural-language request.
+A new target starts with tools blocked. Review the replacement preview before confirming.
+While a preview is pending, the console pauses model requests.
+An allowed wildcard covers subdomains only. List the apex separately when authorized.
+Exclusions win. For safety, a wildcard exclusion also blocks its apex.
+Reopening a target preserves saved rules. Check them with `/scope` before resuming, especially
+after an upgrade. Use `/scope cancel` to discard a preview or `/scope clear` followed by
+`/scope confirm` to remove authorization. A new scope replaces the entire list, including exclusions.
+Use host-level entries only. When authorization is restricted to specific paths or ports,
+do not substitute broader host permissions.
+
+Beast checks supplied destinations against the program rules before it dispatches a tool.
+It limits calls per host, tracks failures and skips duplicate calls within a turn. External
+binaries can make multiple requests per call. Check their request rates against program limits.
+
+### Keep a local findings notebook
+
+Try this example in the `example.test` workspace. These commands only update local records.
+
+```text
+/findings add low "Account settings show an outdated email address"
+/findings evidence 1 "Screenshot from the test account, 10:30 UTC"
+/findings status 1 reported
+/findings
+/export md
+```
+
+Use the number returned by `/findings add`. Choose `info`, `low`, `medium`, `high` or `critical`.
+New entries start as `draft`. You can mark them `reported`, `resolved` or `dismissed` and return
+them to `draft`. Status changes never submit a report. Evidence entries are text notes.
+Press **Ctrl+F** to browse the current target’s findings and expand a card to review its evidence.
+
+### Console reference
+
+Type `/` or press **Ctrl+P** for commands. Use `/help` for the full list.
+
+| Command | Purpose |
+| --- | --- |
+| `/targets`, `/status`, `/config` | List local workspaces or inspect the active target, scope and model |
+| `/show` | Summarize saved observations |
+| `/findings` | List your findings, severity and status for this target |
+| `/sessions save`, `/sessions resume` | Replace or restore one snapshot of up to 24 recent messages per target |
+| `/export json`, `/export text`, `/export md`, `/export html` | Save a report. Append a new path to choose the filename. Existing files are preserved. |
+| `/scope import file.json` | Preview rules from a Community JSON export or an object with `in_scope`, `out_scope` and `disallowed` arrays |
+| `/usage` | Estimate process-wide token counts. Append input and output USD rates per million tokens for a rough cost at those rates. |
+| `/privacy` | Review where data is stored and shared |
+| `/delete` | Show the confirmation required to remove the current target state and chat. Separate exports and backups remain. |
+
+### Privacy
+
+Configuration and workspace data live under `~/.beast-community` or `BEAST_HOME`.
+File-based keys are plaintext in an owner-only configuration file. To keep keys out of the file,
+set `NVIDIA_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `OPENAI_API_KEY` before launch.
+Stored keys take precedence. Use the masked prompt instead of typing a key into the chat field.
+For OS credential storage, run `bash install.sh --keyring` and enter
+`/apikey openai --keyring` with your provider name. This requires an unlocked system keyring.
+If storage fails, Beast reports the failure without silently writing a plaintext key.
+
+Model providers receive prompts, conversation context and tool data. Some tools contact third-party
+services. Reports distinguish stored observations from unverified AI text. Automatic redaction is
+limited. Review free text, URLs, stored snapshots and exported files before sharing.
 
 ---
 
@@ -208,36 +258,47 @@ blocked by the gate even if asked for.
 
 ---
 
-## Contributing — this is yours to grow
+## Contributing
 
-Beast is **open and community-driven.** Today it runs recon and assists with your testing — but it's
-built to grow into a full autonomous bug-bounty agent, and **that's up to the community.** New
-discovery sources, exploitation modules, vulnerability validation, reporting, a GUI — all of it is
-fair game, as long as every action against a target stays behind the **scope gate** and the work is
-**authorized**. Adding a tool is small (an executor + a line in `dispatch.py`).
+What would make your next hunt easier? Open an issue, share an idea or send a pull request.
+We welcome everything from a clearer error message to a whole new interface.
 
-The invariant never changes: no path touches a host without passing `is_in_scope`, and it's for
-**authorized testing only** — no unauthorized access, DoS, mass scanning, or credential stuffing.
+Start with [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). Run
+`python -m pip install pytest` and `python -m pytest -q` to exercise the offline suites.
 
-**Start here:** [CONTRIBUTING.md](CONTRIBUTING.md) (how to contribute) · [AGENTS.md](AGENTS.md)
-(hand this to Claude Code or any AI to pick up the work).
+## Responsible use
 
-> ### Beast Community vs. Beast Enterprise
-> Beast began as a full, open-source autonomous bug-bounty agent (recon → exploit → verify →
-> report). That complete, fully-automated version is now **Beast Enterprise**, and it's **private
-> — it has been licensed to a company to launch as a commercial product**, so it isn't the code
-> shipped here. What stays free and open (AGPL-3.0) is this **Community Edition**: the recon &
-> attack-surface base. It ships focused on recon + testing assistance — but nothing stops the
-> community from growing it back toward a full agent. Enterprise is the done-for-you product;
-> Community is the one you build.
+Only test systems you own or have explicit permission to test. Follow the program’s scope and
+rate limits. Contributions must preserve the scope gate, rate limiter, circuit breaker and
+duplicate guard. Unauthorized access, denial of service, unsolicited or mass scanning and
+credential stuffing are outside the project’s scope.
 
----
+## Beast Community vs. Enterprise
 
-## Authorized use only
+**Community is free and open source. There’s no feature ceiling.** We welcome original, ethical
+contributions that match or surpass Enterprise. This is what each edition ships today.
 
-Beast is for testing systems **you own or are explicitly authorized to test** (an active bug-bounty
-scope, a written pentest authorization, your own lab). The scope gate keeps what Beast *runs* in
-bounds, and anything it writes for you is yours to use responsibly, in scope, and within the law.
+| Capability | Community | Enterprise |
+| --- | :---: | :---: |
+| Free and open source | ✅ AGPL-3.0-or-later | ❌ Private, commercially licensed |
+| Agentic bug hunting in a terminal | ✅ | ✅ |
+| Local and cloud model support | ✅ | ✅ |
+| Scope checks and execution guards | ✅ | ✅ |
+| Reconnaissance and attack surface mapping | ✅ | ✅ |
+| Saved targets and conversations | ✅ | ✅ |
+| Findings and evidence tracking | ✅ Researcher-entered | ✅ Evidence-backed reports |
+| Markdown, JSON and HTML reports | ✅ Local snapshots | ✅ Finding reports with verification evidence |
+| Docker installation | ✅ Minimal console image | ✅ |
+| Desktop GUI and browser interface | ❌ | ✅ |
+| Headless command-line automation | ❌ | ✅ |
+| Program workspaces across multiple targets | ❌ | ✅ |
+| Cross-target learning | ❌ | ✅ |
+| Automated exploitation and verification | ❌ | ✅ |
+| Linux, macOS and WSL2 installer | ✅ `install.sh` | ✅ |
+
+Community also ships a **Claude Code plugin over MCP**. In the terminal, one main model runs
+the hunt and writes the answer. An optional advisor can provide guidance in agentic mode.
+Enterprise uses separate orchestration and report-writing roles.
 
 ## License
 

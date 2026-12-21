@@ -6,3 +6,11 @@ venv/
 build/
 dist/
 .DS_Store
+
+# Local test caches and default reports can contain private research data.
+.pytest_cache/
+.ruff_cache/
+*.recon.json
+*.recon.txt
+*.recon.md
+*.recon.html

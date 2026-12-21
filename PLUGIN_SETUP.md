@@ -78,7 +78,7 @@ Ask Claude to do recon. It loads the bundled skill and follows this flow:
 
 ### The tools
 
-- **Recon** (29): `subfinder`, `crtsh_subdomains`, `httpx`, `katana`, `naabu`/`port_scan`,
+- **Recon** (27): `subfinder`, `crtsh_subdomains`, `httpx`, `katana`, `naabu`/`port_scan`,
   `content_discovery`, `wayback_urls`, `tls_cert_scan`, `dig`, and more — all behind the
   scope gate.
 - **Helpers** (3): `set_scope`, `get_scope`, `check_tools`.
