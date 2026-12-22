@@ -227,6 +227,13 @@ def test_modal_and_target_flow(monkeypatch):
             await submit("/sessions resume first")
             assert len(app._agent.history) == 2
             await submit("Follow-up question")
+            await submit("/findings draft")
+            assert app._agent.target.findings[-1]["ai_note"] == "Local answer"
+            await pilot.press("ctrl+f")
+            await pilot.pause()
+            assert len(app.screen.query(tui.FindingCard)) == 3
+            await pilot.press("escape")
+            await pilot.pause()
             assert len(app._agent.history) == 4
             await submit("/target example.test")
             assert app._agent.target.scope_rules.out_scope == ["bad.example.test"]
@@ -364,3 +371,23 @@ def test_private_attachments_and_single_finding_report():
     assert "<script>" not in Path("draft.html").read_text()
     run("/delete confirm one.test", ctx)
     assert not stored.exists() and source.exists() and path.exists()
+
+
+def test_user_saved_reply_is_unverified_and_separate_from_evidence():
+    ctx = {}
+    run("/target demo.test", ctx)
+    assert "No assistant" in run("/findings draft", ctx)
+    ctx["history"] = [{"role": "user", "content": "private prompt"},
+                      {"role": "assistant", "content": "Review <script> token=hidden"}]
+    assert "Saved" in run("/findings draft Review notes", ctx)
+    assert "already saved" in run("/findings draft", ctx)
+    item, = tasks.create_or_load_target("demo.test").findings
+    assert item["status"] == "draft" and item["severity"] == "info"
+    assert item["type"] == "Review notes" and item["raw_evidence"] == []
+    assert "hidden" not in item["ai_note"]
+    run("/report 1 html review.html", ctx)
+    report = Path("review.html").read_text()
+    assert "Unverified AI note" in report and "No notes" in report
+    assert "private prompt" not in report and "<script>" not in report
+    run("/target other.test", ctx)
+    assert "No findings" in run("/findings", ctx)

@@ -571,6 +571,9 @@ class FindingCard(Collapsible):
             body_lines.append(f"[#848b97]Target:[/] [#9aa0ac]{_rich_escape(tgt)}[/]")
         if note:
             body_lines.append(f"\n{_rich_escape(note)}")
+        if finding.get("ai_note"):
+            body_lines.append("[bold orange1]Unverified AI note[/]")
+            body_lines.append(_rich_escape(str(finding["ai_note"])))
         from hellhound.core.local import REPORT_FIELDS
         for field in REPORT_FIELDS:
             if finding.get(field):

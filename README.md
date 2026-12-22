@@ -25,7 +25,7 @@ Resume a saved hunt. Beast can choose tools and explain the results. You decide 
 
 [What's New](#whats-new) • [Architecture](#architecture) • [Features](#features) • [Models](#model-setup) • [Reports](#findings-and-reports) • [Commands](#commands) • [Contribute](#contributing)
 
-**Owned & developed by Project [Hellhound](https://hellhound.triopsecurity.com)**
+**Owned & developed by Project Hellhound**
 
 </div>
 
@@ -323,6 +323,14 @@ so save any work you want to revisit first. Visible scrollback stays on screen.
 Program and session names are case-insensitive. Use 1–40 letters or digits, with hyphens and
 underscores allowed after the first character.
 
+### Save a reply for review
+
+After a conversation, type `/findings draft` or `/findings draft "Review account settings"`.
+Beast saves the latest assistant reply in this target’s notebook as an **unverified AI note**.
+It starts at informational severity with draft status. Press **Ctrl+F** to review it.
+The note appears in reports separately from evidence. Check for sensitive text before sharing.
+Saving a reply does not run tools, validate a finding or submit a report.
+
 ### Document a finding
 
 Use the number Beast returns when you add a finding. This example assumes the first entry.
@@ -458,9 +466,9 @@ Enterprise uses separate orchestration and report-writing roles.
 
 <div align="center">
 
-**Beast is owned and developed by Project [Hellhound](https://hellhound.triopsecurity.com).**
+**Beast is owned and developed by Project Hellhound.**
 
-<a href="https://hellhound.triopsecurity.com"><img src="Images/project-hellhound-logo.png" width="112" alt="Project Hellhound"></a>
+<img src="Images/project-hellhound-logo.png" width="112" alt="Project Hellhound">
 
 [![Visit Hellhound](https://img.shields.io/badge/Visit-Hellhound-cb1628?style=for-the-badge)](https://hellhound.triopsecurity.com)
 

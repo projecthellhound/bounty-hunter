@@ -304,8 +304,19 @@ def _finding_number(value, entries):
     return int(value)
 
 
+def _latest_reply(ctx):
+    return next(
+        (
+            m["content"]
+            for m in reversed(ctx.get("history", []))
+            if m.get("role") == "assistant" and not m["content"].startswith(("[{", '{"tool"'))
+        ),
+        "",
+    )
+
+
 def findings(args, ctx, emit):
-    """Researcher-authored records only. Never submit a report or invoke a tool."""
+    """User-initiated local records only. Never submit a report or invoke a tool."""
     folder = _workspace(ctx)
     target = create_or_load_target(ctx["target"])
     entries = target.findings
@@ -315,9 +326,19 @@ def findings(args, ctx, emit):
             "response": "\n\n".join(rows) or "No findings yet. Use /findings add <severity> <title>."
         }
     action = args[0].lower()
+    reply = None
+    if action == "draft":
+        reply = _clean(_latest_reply(ctx)).strip()
+        if not reply:
+            raise ValueError("No assistant reply in this conversation to save.")
+        for number, existing in enumerate(entries, 1):
+            if existing.get("ai_note") == reply:
+                return {"response": f"Reply already saved in finding #{number}. Ctrl+F to review."}
+        args = ["add", "info", " ".join(args[1:]).strip() or "Review assistant reply"]
+        action = "add"
     if len(args) < 3 or action not in ("add", "evidence", "status", "attach", "set"):
         raise ValueError(
-            "Use /findings add <severity> <title>, evidence <number> <text>, attach <number> <file>, set <number> <field> <text> or status <number> <status>."
+            "Use /findings draft [title], add <severity> <title>, evidence <number> <text>, attach <number> <file>, set <number> <field> <text> or status <number> <status>."
         )
     value = _clean(" ".join(args[2:]).strip())
     if not value:
@@ -337,6 +358,8 @@ def findings(args, ctx, emit):
             "created_at": now,
             "raw_evidence": [],
         }
+        if reply:
+            item["ai_note"] = reply
         entries.append(item)
     else:
         number = _finding_number(args[1], entries)
@@ -373,6 +396,8 @@ def _finding_report(entries):
     rows = []
     for number, item in enumerate(entries, 1):
         lines = [_finding_summary(number, item)]
+        if item.get("ai_note"):
+            lines.append(f"Unverified AI note · {item['ai_note']}")
         if item.get("note"):
             lines.append(str(item["note"]))
         for field in REPORT_FIELDS:
@@ -404,6 +429,8 @@ def report(args, ctx, emit):
         ("Target", t.name),
         ("Program", t.program or "Ungrouped"),
     ]
+    if item.get("ai_note"):
+        sections.append(("Unverified AI note", item["ai_note"]))
     sections.extend((field.title(), item.get(field) or "Not provided") for field in REPORT_FIELDS)
     sections.append(("Evidence", "\n".join(item.get("raw_evidence") or []) or "No notes"))
     files = [f"{a['name']} · {a['bytes']} bytes · SHA256 {a['sha256']}" for a in item.get("attachments", [])]
@@ -420,14 +447,7 @@ def export(args, ctx, emit):
         raise ValueError("Use /export json|text|md|html [new-file]")
     ext = "txt" if fmt == "text" else fmt
     path = Path(args[1] if len(args) == 2 else f"{t.name}.recon.{ext}").expanduser()
-    analysis = next(
-        (
-            m["content"]
-            for m in reversed(ctx.get("history", []))
-            if m.get("role") == "assistant" and not m["content"].startswith(("[{", '{"tool"'))
-        ),
-        "",
-    )
+    analysis = _latest_reply(ctx)
     rules = t.scope_rules.to_dict()
     rules.pop("raw_text")
     data = _clean(

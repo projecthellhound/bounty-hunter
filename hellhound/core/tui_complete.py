@@ -43,6 +43,7 @@ _SUBCOMMANDS = {
                   ("clear", "Preview removing authorization")],
     ("/export",): [(f, "Export report") for f in ("json", "text", "md", "html")],
     ("/findings",): [("add", "Record a finding with severity and title"),
+                     ("draft", "Save the latest AI reply for review [title]"),
                      ("evidence", "Append an evidence note by number"),
                      ("attach", "Copy a file locally · attach <number> <path>"),
                      ("set", "Set summary, steps, expected, actual, impact or fix"),
