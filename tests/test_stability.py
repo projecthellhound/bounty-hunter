@@ -509,3 +509,105 @@ def test_model_search_and_selection(monkeypatch):
             assert ai_utils.load_config()["orchestrator_model"] == "qwen/new-model"
             catalog.assert_called_once()
     asyncio.run(exercise())
+
+
+def test_custom_provider_isolation_and_switching(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "built-in-secret")
+    monkeypatch.setattr(ai_utils.requests, "get", Mock(return_value=Mock(status_code=503)))
+    post = Mock(return_value=Mock(status_code=200))
+    post.return_value.json.return_value = {"choices": [{"message": {"content": "READY"}}]}
+    monkeypatch.setattr(ai_utils.requests, "post", post)
+    run("/provider add lab https://chat.example.test/v1/ vendor/first", {})
+    run("/provider add lab https://chat.example.test/v1 vendor/second", {})
+    assert "another endpoint" in run("/provider add lab https://other.test/v1 model", {})
+    assert "vendor/first" in run("/model lab", {})
+    assert "No key" in ai_utils.ask_neural_core("hello")
+    post.assert_not_called()
+    assert "Saved" in run("/apikey lab fake-lab-key", {})
+    assert "fake-lab-key" not in run("/provider list", {})
+    assert "vendor/second" in run("/model lab vendor/second", {})
+    assert ai_utils.ask_neural_core("hello", system_prompt="hello") == "READY"
+    args, kwargs = post.call_args
+    assert args == ("https://chat.example.test/v1/chat/completions",)
+    assert kwargs["headers"]["Authorization"] == "Bearer fake-lab-key"
+    assert not kwargs["allow_redirects"]
+    assert kwargs["json"]["model"] == "vendor/second"
+    assert [m["name"] for m in ai_utils.list_available_models() if m["provider"] == "lab"] == [
+        "vendor/first", "vendor/second"]
+    post.return_value.status_code = 307
+    assert "307" in ai_utils.ask_neural_core("hello")
+    assert post.call_count == 2
+    run("/model openai gpt-4o", {})
+    ai_utils.ask_neural_core("hello", tools=[{"type": "function"}])
+    assert post.call_args.kwargs["headers"]["Authorization"] == "Bearer built-in-secret"
+
+
+@pytest.mark.parametrize("name,url", [
+    ("openai", "https://example.test"), ("main", "https://example.test"),
+    ("lab", "http://public.example.test"), ("lab", "https://key@host.test"),
+    ("lab", "https://host.test/v1?key=private"), ("lab", "file:///tmp"),
+    ("lab", "https://example.test/v1/chat/completions"),
+])
+def test_invalid_custom_providers(name, url):
+    assert "failed" in run(f"/provider add {name} {url} model", {})
+    assert not ai_utils.load_config().get("custom_providers")
+
+
+def test_custom_keyring_bound_to_endpoint(monkeypatch):
+    import sys
+    backend = Mock()
+    monkeypatch.setitem(sys.modules, "keyring", backend)
+    run("/provider add lab https://chat.example.test/v1 vendor/model", {})
+    commands._cmd_apikey(["lab", "fake-secret"], {}, None, keyring=True)
+    account = "lab@https://chat.example.test/v1"
+    backend.set_password.assert_called_once_with("beast-community", account, "fake-secret")
+    assert "fake-secret" not in ai_utils.CONFIG_FILE.read_text()
+    backend.get_password.return_value = "fake-secret"
+    monkeypatch.setattr(ai_utils, "call_ai", Mock(return_value="OK"))
+    assert ai_utils.ask_neural_core("hello") == "OK"
+    backend.get_password.assert_called_once_with("beast-community", account)
+
+
+def test_custom_provider_in_terminal(monkeypatch):
+    import asyncio
+    from textual.widgets import Input, OptionList
+    from hellhound.core import agent, tui
+    monkeypatch.setattr(tui, "_ai_readiness", lambda: [])
+    monkeypatch.setattr(agent, "_AGENT", None)
+    monkeypatch.setattr(ai_utils.requests, "get", Mock(return_value=Mock(status_code=503)))
+
+    async def exercise():
+        app = tui.HellhoundApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            async def send(line):
+                app.query_one("#prompt", tui.PromptArea).value = line
+                await pilot.press("enter")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+            await send("/provider add lab https://chat.example.test/v1 vendor/demo")
+            await send("/apikey lab")
+            field = app.screen.query_one(Input)
+            assert field.password
+            field.value = "dummy-demo"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert ai_utils.load_config()["orchestrator_provider"] == "lab"
+            assert not any("dummy-demo" in line for line in app._input_history)
+            await pilot.press("ctrl+s")
+            await app.workers.wait_for_complete()
+            rows = app.screen.query_one("#model-list", OptionList)
+            assert rows.get_option("lab|vendor/demo")
+    asyncio.run(exercise())
+
+
+def test_nvidia_repeated_failures_filtered_and_stalled_model_recoverable(monkeypatch):
+    stalled = "minimaxai/minimax-m3.1-flash"
+    monkeypatch.setattr(ai_utils, "_nim_unavailable", set(ai_utils._NIM_STALLED))
+    for model in ("google/gemma-3-12b-it", "google/gemma-3-4b-it", "nvidia/cosmos-reason2-8b", stalled):
+        assert not ai_utils._nim_chat_candidate({"id": model})
+    response = Mock(status_code=200)
+    response.iter_lines.return_value = [b'data: {"choices":[{"delta":{"content":"READY"}}]}']
+    monkeypatch.setattr(ai_utils.requests, "post", Mock(return_value=response))
+    assert ai_utils.call_nvidia("hello", "fake", model=stalled) == "READY"
+    assert ai_utils._nim_chat_candidate({"id": stalled})

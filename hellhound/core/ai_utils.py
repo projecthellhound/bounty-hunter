@@ -13,6 +13,7 @@
 # program. If not, see <https://www.gnu.org/licenses/>.
 
 import requests
+from hellhound.core.providers import keyring_account, profiles
 from hellhound.core.storage import save_json
 import json
 import logging
@@ -41,7 +42,23 @@ CONFIG_FILE = CONFIG_DIR / "config.json"
 # Keep the default separate from discovery so new providers appear automatically.
 NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 _NIM_OLD_DEFAULT = "nvidia/nemotron-3-ultra-550b-a55b"
-_nim_unavailable = set()
+# Repeated HTTP 404s from chat/completions despite appearing in /models.
+_NIM_MISSING_CHAT = {
+    _NIM_OLD_DEFAULT,
+    "google/gemma-3-12b-it",
+    "google/gemma-3-4b-it",
+    "nvidia/cosmos-reason2-8b",
+}
+# Exclude repeatedly stalled entries from suggestions, without declaring them
+# retired. A successful explicit selection restores them for this process.
+_NIM_STALLED = {
+    "minimaxai/minimax-m3.1-flash",
+    "moonshotai/kimi-k3.1-pro",
+    "nvidia/nemotron-3.5-bolt-e4b",
+    "stepfun-ai/step-5-preview",
+    "z-ai/glm-5.3-flash",
+}
+_nim_unavailable = set(_NIM_STALLED)
 # The current catalog supplies IDs but no endpoint or task information.
 _NIM_NON_CHAT = re.compile(
     r"(?:^|[./_-])(?:embed(?:ding)?s?|embedqa|rerank(?:er)?|retriev(?:er|al)|"
@@ -57,7 +74,7 @@ def _nim_chat_candidate(row):
     name = row.get("id")
     if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}", name):
         return False
-    if name == _NIM_OLD_DEFAULT or name in _nim_unavailable:
+    if name in _NIM_MISSING_CHAT or name in _nim_unavailable:
         return False
     endpoints = row.get("supported_endpoints")
     if isinstance(endpoints, list):
@@ -1040,7 +1057,8 @@ def get_default_model(provider: str) -> str:
         return "claude-sonnet-5"
     elif provider == "openai":
         return "gpt-4o"
-    return "auto"
+    profile = profiles(load_config()).get(provider)
+    return profile["models"][0] if profile else "auto"
 
 def _keyring_key(provider):
     try:
@@ -1137,6 +1155,10 @@ def list_available_models() -> List[Dict[str, Any]]:
                 "current": is_curr
             })
 
+    for provider, profile in profiles(cfg).items():
+        for name in profile["models"]:
+            models_list.append({"name": name, "provider": provider, "type": "cloud",
+                                "current": curr_prov == provider and curr_mod == name})
     return models_list
 
 class _RepetitionGuard:
@@ -1260,6 +1282,16 @@ def call_ai(prompt: str, provider: str, api_key: str, model: str = None, timeout
         res = call_anthropic(prompt, api_key, model=active_model, timeout=timeout, history=history, system_prompt=system_prompt, thinking=thinking, max_tokens=max_tokens, on_token=on_token, return_usage=return_usage, cancel_check=cancel_check, tools=tools)
     elif provider == "gemini":
         res = ask_gemini(api_key, active_model, system_prompt, prompt, max_tokens=max_tokens, timeout=timeout, history=history, thinking=thinking, on_token=on_token, return_usage=return_usage, cancel_check=cancel_check, tools=tools)
+    elif provider not in ("ollama", "local"):
+        profile = profiles(load_config()).get(provider)
+        if not profile:
+            error = "Unknown provider. Check /provider list."
+            return (error, None) if return_usage else error
+        res = call_openai(prompt, api_key, model=active_model, timeout=min(timeout, 45),
+                          history=history, system_prompt=system_prompt, thinking=thinking,
+                          max_tokens=max_tokens, on_token=on_token, return_usage=return_usage,
+                          cancel_check=cancel_check, tools=tools, base_url=profile["base_url"],
+                          provider_name=provider)
     else: # Ollama / Local
         res = call_ollama(prompt, model=active_model, system_prompt=system_prompt, timeout=timeout, history=history, thinking=thinking, max_tokens=max_tokens, on_token=on_token, return_usage=return_usage, cancel_check=cancel_check, tools=tools)
 
@@ -1300,11 +1332,11 @@ def ask_neural_core(prompt: str, model: str = None, system_prompt: str = None, t
     }
     api_keys = api_keys.copy()
     if provider in cfg.get("keyring_providers", []):
-        api_keys[provider] = _keyring_key(provider)
+        api_keys[provider] = _keyring_key(keyring_account(cfg, provider))
     api_key = (
         api_keys.get(provider)
         or os.environ.get(env_map.get(provider, ""), "")
-        or (cfg.get("api_key") if cfg.get("ai_provider") == provider else "")
+        or (cfg.get("api_key") if provider in env_map and cfg.get("ai_provider") == provider else "")
         or ("ollama" if provider == "ollama" else "")
     )
     if provider != "ollama" and (not api_key or api_key == "ollama"):
@@ -1495,6 +1527,9 @@ def call_nvidia(prompt: str, api_key: str, model: str = NVIDIA_DEFAULT_MODEL, ti
             except Empty:
                 continue
             if kind == "done":
+                answer = value[0] if return_usage else value
+                if answer and not (isinstance(answer, str) and answer.startswith("Error:")):
+                    _nim_unavailable.discard(model)
                 return value
             if value.strip():
                 deadline = time.monotonic() + wait
@@ -1729,10 +1764,10 @@ def _nim_request(prompt, api_key, model, timeout, history, system_prompt, thinki
     return (err, None) if return_usage else err
 
 
-def call_openai(prompt: str, api_key: str, model: str = "gpt-4o", timeout: int = 30, history: list = None, system_prompt: str = None, thinking: bool = False, max_tokens: int = None, on_token: Optional[Callable[[str], None]] = None, return_usage: bool = False, cancel_check: Optional[Callable[[], bool]] = None, tools: Optional[List[Dict[str, Any]]] = None) -> Union[Optional[str], Tuple[Optional[str], Optional[int]]]:
+def call_openai(prompt: str, api_key: str, model: str = "gpt-4o", timeout: int = 30, history: list = None, system_prompt: str = None, thinking: bool = False, max_tokens: int = None, on_token: Optional[Callable[[str], None]] = None, return_usage: bool = False, cancel_check: Optional[Callable[[], bool]] = None, tools: Optional[List[Dict[str, Any]]] = None, *, base_url: str = "https://api.openai.com/v1", provider_name: str = "OpenAI") -> Union[Optional[str], Tuple[Optional[str], Optional[int]]]:
     """REST call to OpenAI Chat Completions API with SSE streaming. Supports native tool calling."""
     try:
-        url = "https://api.openai.com/v1/chat/completions"
+        url = base_url + "/chat/completions"
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
         
         messages = []
@@ -1763,16 +1798,22 @@ def call_openai(prompt: str, api_key: str, model: str = "gpt-4o", timeout: int =
         if rp.extra.get("reasoning_effort") and not m_low.startswith(("o1-mini", "o1-preview")):
             payload["reasoning_effort"] = rp.extra["reasoning_effort"]
 
+        if provider_name != "OpenAI":
+            # Minimal Chat Completions payload for independent gateways.
+            payload = {"model": model, "messages": messages, "stream": False}
+            if max_tokens is not None:
+                payload["max_tokens"] = max_tokens
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
             payload["stream"] = False
-            r = requests.post(url, headers=headers, json=payload, timeout=timeout)
-            if r.status_code >= 500:
+        if not payload["stream"]:
+            r = requests.post(url, headers=headers, json=payload, timeout=timeout, allow_redirects=False)
+            if provider_name == "OpenAI" and r.status_code >= 500:
                 time.sleep(1.5)
-                r = requests.post(url, headers=headers, json=payload, timeout=timeout)
+                r = requests.post(url, headers=headers, json=payload, timeout=timeout, allow_redirects=False)
             if r.status_code != 200:
-                err = f"Error: OpenAI API returned {r.status_code}"
+                err = f"Error: {provider_name} API returned HTTP {r.status_code}"
                 return (err, None) if return_usage else err
             data = r.json()
             usage_tokens = data.get("usage", {}).get("completion_tokens")
@@ -1785,14 +1826,14 @@ def call_openai(prompt: str, api_key: str, model: str = "gpt-4o", timeout: int =
                 result = _parse_native_tool_calls(msg["tool_calls"])
                 if result is not None:
                     return (result, usage_tokens) if return_usage else result
-            text = strip_thinking_tags(msg.get("content", "")) or None
+            text = strip_thinking_tags(msg.get("content", "")) or f"Error: {provider_name} returned no answer."
             return (text, usage_tokens) if return_usage else text
-        r = requests.post(url, headers=headers, json=payload, stream=True, timeout=timeout)
+        r = requests.post(url, headers=headers, json=payload, stream=True, timeout=timeout, allow_redirects=False)
         if r.status_code >= 500:
             time.sleep(1.5)
-            r = requests.post(url, headers=headers, json=payload, stream=True, timeout=timeout)
+            r = requests.post(url, headers=headers, json=payload, stream=True, timeout=timeout, allow_redirects=False)
         if r.status_code != 200:
-            err = f"Error: OpenAI API returned {r.status_code}"
+            err = f"Error: {provider_name} API returned HTTP {r.status_code}"
             return (err, None) if return_usage else err
 
         full_response = []
@@ -1833,7 +1874,7 @@ def call_openai(prompt: str, api_key: str, model: str = "gpt-4o", timeout: int =
             return (text, token_count)
         return text
     except Exception as e:
-        err = f"Error: OpenAI connection failed ({str(e)})"
+        err = f"Error: {provider_name} request failed ({type(e).__name__}). Check the endpoint and model."
         return (err, None) if return_usage else err
 
 def call_anthropic(prompt: str, api_key: str, model: str = "claude-3-5-sonnet-20240620", timeout: int = 30, history: list = None, system_prompt: str = None, thinking: bool = False, max_tokens: int = None, on_token: Optional[Callable[[str], None]] = None, return_usage: bool = False, cancel_check: Optional[Callable[[], bool]] = None, tools: Optional[List[Dict[str, Any]]] = None) -> Union[Optional[str], Tuple[Optional[str], Optional[int]]]:

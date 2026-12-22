@@ -876,14 +876,15 @@ class SetupScreen(ModalScreen):
     BINDINGS = [("escape", "cancel", "Cancel")]
 
     def compose(self):
-        from hellhound.core.commands import _LLM_PROVIDERS
+        from hellhound.core.commands import _provider_names
         from hellhound.core.ai_utils import load_config
         cfg = load_config()
+        choices = _provider_names(cfg)
         prov = cfg.get("orchestrator_provider", "ollama")
         with VerticalScroll():
             yield Static("Beast Community · Choose your main model")
             yield Static("Cloud providers receive your prompts and tool results.")
-            yield Select([(p, p) for p in _LLM_PROVIDERS], value=prov if prov in _LLM_PROVIDERS else "ollama",
+            yield Select([(p, p) for p in choices], value=prov if prov in choices else "ollama",
                          allow_blank=False, id="setup-provider")
             yield Input(placeholder="Model ID (blank for provider default)", id="setup-model")
             yield Checkbox("Ask before active tools (agentic mode)", value=bool(cfg.get("agentic_graph")),
@@ -1622,10 +1623,10 @@ class HellhoundApp(App):
         key_cmd = re.match(r"^/?(?:apikey|set-key|model\s+set-?key)(?:\s|$)", line, re.I)
         if key_cmd:
             self.query_one("#prompt", PromptArea).value = ""
-            from hellhound.core.commands import _PROVIDER_ENV
+            from hellhound.core.commands import _provider_names, load_config
             fields = line[key_cmd.end():].split()
-            if not fields or fields[0].lower() not in _PROVIDER_ENV:
-                self.add_log_line("Use /apikey followed by nvidia, openai, anthropic or gemini.")
+            if not fields or fields[0].lower() == "ollama" or fields[0].lower() not in _provider_names(load_config()):
+                self.add_log_line("Use /apikey with a cloud provider or register one with /provider add.")
                 return
             provider = fields[0].lower()
 
@@ -1643,7 +1644,7 @@ class HellhoundApp(App):
 
         # Record for shell-style ↑/↓ recall (skip consecutive dupes), and reset
         # the history cursor so the next ↑ starts from the newest entry.
-        private_note = line.split()[0].lower() == "/findings" and len(line.split()) > 1
+        private_note = line.split()[0].lower() in ("/findings", "/provider") and len(line.split()) > 1
         if not private_note and (not self._input_history or self._input_history[-1] != line):
             self._input_history.append(line)
         self._hist_pos = None
@@ -1653,7 +1654,7 @@ class HellhoundApp(App):
         if box is not None:
             box.update_for("")  # clear/hide dropdown
         inp.disabled = True
-        self.add_user_message("/findings" if private_note else line)
+        self.add_user_message(line.split()[0] if private_note else line)
         self._cancel_event = threading.Event()
         try:
             # A slash command runs locally (dispatch, no model) — pin a plain
@@ -1873,7 +1874,6 @@ def _ai_readiness() -> List[str]:
         cfg = load_config()
     except Exception:
         return issues
-    api_keys = cfg.get("api_keys", {}) if isinstance(cfg.get("api_keys"), dict) else {}
     checked = set()
     roles = ["orchestrator"]
     if cfg.get("agentic_graph") and cfg.get("advisor_enabled"):
@@ -1891,7 +1891,8 @@ def _ai_readiness() -> List[str]:
             except Exception:
                 issues.append(f"{label}: local Ollama isn't reachable on :11434 (start it, or `/model {label} <cloud-provider> <model>`)")
         else:
-            key = api_keys.get(prov) or prov in cfg.get("keyring_providers", []) or os.environ.get(f"{prov.upper()}_API_KEY")
+            from hellhound.core.commands import _has_key
+            key = _has_key(cfg, prov)
             if not key:
                 issues.append(f"{label}: no {prov} API key set (`/apikey {prov}`)")
     return issues

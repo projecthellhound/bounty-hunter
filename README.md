@@ -12,7 +12,7 @@
 [![Claude Code plugin](https://img.shields.io/badge/MCP-Claude_Code-8b1995)](#claude-code)
 [![Version](https://img.shields.io/badge/Version-1.0.0-fe7d37)](setup.py)
 [![Registered tools](https://img.shields.io/badge/Tools-27-4c1)](#features)
-[![Model providers](https://img.shields.io/badge/Model_Providers-5-8b1995)](#model-setup)
+[![Model providers](https://img.shields.io/badge/Model_Providers-5%2B-8b1995)](#model-setup)
 <br>
 [![CI](https://github.com/projecthellhound/bounty-hunter/actions/workflows/ci.yml/badge.svg)](https://github.com/projecthellhound/bounty-hunter/actions/workflows/ci.yml)
 [![GitHub stars](https://img.shields.io/github/stars/projecthellhound/bounty-hunter?style=social)](https://github.com/projecthellhound/bounty-hunter/stargazers)
@@ -238,6 +238,7 @@ The following uses a reserved example domain. Substitute only hosts you are auth
 ## Model setup
 
 Choose **Ollama** for local inference or connect **NVIDIA NIM**, **Claude**, **Gemini** or **OpenAI**.
+You can also [register an OpenAI-compatible provider](#custom-providers).
 Beast is free. Cloud providers may charge for usage.
 
 **The main model chooses tools, interprets results and writes the final answer.** Open **Ctrl+S** to choose a model or use `/model`
@@ -266,12 +267,39 @@ no inference requests. The list can be empty if the catalog is unreachable. A mo
 another chat model with `/model nvidia <vendor/model-id>`. Access depends on your key
 and provider support. If NVIDIA goes 45 seconds without visible output, Beast stops
 waiting and suggests switching models. A timeout alone does not mean a model is retired.
+Models that repeatedly stalled during release testing are hidden from suggestions.
+If you explicitly select one and it responds, it reappears for that session.
 
 On a fresh configuration, the first saved cloud key selects that provider. To use an advisor,
 enable **agentic mode and advisor** in **Ctrl+S**. The advisor gives guidance during the loop.
 The main model still writes the response. The advisor may make additional billable requests and
 receive research context. It stays inactive in classic mode. Older `orchestrator` and
 `synthesizer` settings map to `main` and `advisor` respectively.
+
+### Custom providers
+
+Use any service or gateway that accepts **OpenAI-compatible Chat Completions** requests
+with a bearer API key. For Beast’s agent loop, choose a model that supports function
+calling. Providers with a different wire format need a compatible gateway.
+
+Replace the example base URL and model ID with the values from your provider.
+Choose a short unique name such as `lab`. Enter the API key only when the masked prompt appears.
+
+```text
+/provider add lab https://api.example.test/v1 vendor/model-name
+/apikey lab
+/model lab
+```
+
+- Beast appends `/chat/completions` to the base URL. Use HTTPS for remote services.
+  HTTP is accepted only on localhost, 127.0.0.1 or ::1.
+- Use `/provider list` to check saved connections. Add another model with
+  `/model lab vendor/another-model`. Saved models appear in **Ctrl+S**.
+- Pick a different name and supply a separate key when changing endpoints.
+  Beast does not follow redirects or reuse built-in provider keys for custom endpoints.
+  Use `/apikey lab --keyring` for OS keyring storage when available.
+- Only register services you trust with prompts, conversation history and tool results.
+  Custom providers return the complete response in one message.
 
 ## Claude Code
 
@@ -401,6 +429,7 @@ Type `/` or press **Ctrl+P** for commands. Use `/help` for the full list.
 | `/report <number> [format] [path]` | Write an individual finding report |
 | `/export json`, `/export text`, `/export md`, `/export html` | Save a report. Append a new path to choose the filename. Existing files are preserved. |
 | `/scope import file.json` | Preview rules from a Community JSON export or an object with `in_scope`, `out_scope` and `disallowed` arrays |
+| `/provider add`, `/provider list` | Register and review custom model providers |
 | `/usage` | Estimate process-wide token counts. Append input and output USD rates per million tokens for a rough cost at those rates. |
 | `/privacy` | Review where data is stored and shared |
 | `/delete` | Show the confirmation required to remove the current target state, attachment copies and all saved chats. Separate exports and backups remain. |

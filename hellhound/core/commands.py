@@ -26,7 +26,7 @@ from typing import Any, Callable, Dict, List, Optional
 from hellhound.core.ai_utils import get_default_model, list_available_models, load_config, save_config
 from hellhound.core.emit import PlainEmit
 from hellhound.core.tasks import create_or_load_target
-from hellhound.core import local
+from hellhound.core import local, providers
 
 
 @dataclass
@@ -104,11 +104,47 @@ def _cmd_show(args, ctx, emit) -> Dict[str, Any]:
 # load_config() always materialises orchestrator_provider/synthesizer_provider.
 # That gap is what made `/apikey nvidia <key>` store a perfectly good key and
 # then die on "Ollama returned status 404" on the next message.
-_LLM_PROVIDERS = ("ollama", "nvidia", "openai", "anthropic", "gemini")
+_LLM_PROVIDERS = providers.BUILTINS
 _TIERS = ("orchestrator", "synthesizer")
 _TIER_ALIASES = {"main": "orchestrator", "advisor": "synthesizer", "orch": "orchestrator", "synth": "synthesizer"}
 _PROVIDER_ENV = {"nvidia": "NVIDIA_API_KEY", "openai": "OPENAI_API_KEY",
                  "gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+
+
+def _provider_names(cfg):
+    return (*_LLM_PROVIDERS, *providers.profiles(cfg))
+
+
+def _cmd_provider(args, ctx, emit):
+    cfg = load_config()
+    profiles = providers.profiles(cfg)
+    usage = "Use /provider add <name> <base-url> <model-id> or /provider list."
+    if not args or args == ["list"]:
+        rows = [f"{name} · {info['base_url']} · {', '.join(info['models'])}"
+                for name, info in profiles.items()]
+        return {"response": "\n\n".join(rows + [usage])}
+    if len(args) != 4 or args[0] != "add":
+        raise ValueError(usage)
+    name, url, model = args[1].lower(), args[2], args[3]
+    if not providers.valid_name(name) or not providers.valid_model(model):
+        raise ValueError("Use a unique provider name and a valid model ID.")
+    base = providers.validate_url(url)
+    if name in profiles:
+        if profiles[name]["base_url"] != base:
+            raise ValueError("This name is tied to another endpoint. Choose a new name and key.")
+    else:
+        if (name in cfg.get("custom_providers", {}) or name in cfg.get("api_keys", {})
+                or name in cfg.get("keyring_providers", [])):
+            raise ValueError("Provider name already in use.")
+        profiles[name] = {"base_url": base, "models": []}
+    if model not in profiles[name]["models"]:
+        profiles[name]["models"].append(model)
+    if cfg.get("_config_error"):
+        raise ValueError("Configuration unreadable. No provider saved.")
+    cfg.setdefault("custom_providers", {})[name] = profiles[name]
+    if not save_config(cfg):
+        raise ValueError("Could not save provider.")
+    return {"response": f"Saved {name} · {base}. Use /apikey {name} then /model {name} {model}."}
 
 
 def _label(tier):
@@ -123,6 +159,8 @@ def _has_key(cfg: Dict[str, Any], provider: str) -> bool:
     keys = cfg.get("api_keys") if isinstance(cfg.get("api_keys"), dict) else {}
     if keys.get(provider) or provider in cfg.get("keyring_providers", []):
         return True
+    if provider not in _PROVIDER_ENV:
+        return False
     if os.environ.get(_PROVIDER_ENV.get(provider, ""), ""):
         return True
     legacy = str(cfg.get("api_key") or "").strip()
@@ -154,7 +192,8 @@ def _apply_provider(cfg: Dict[str, Any], provider: str, model: Optional[str],
     """Point `tiers` at provider/model, writing the per-role keys the engine
     reads. Legacy ai_provider/ai_model track only when BOTH tiers move, so a
     single-tier switch can't silently drag the other one with it."""
-    resolved = model or get_default_model(provider)
+    profile = providers.profiles(cfg).get(provider)
+    resolved = model or (profile["models"][0] if profile else get_default_model(provider))
     for tier in tiers:
         cfg[f"{tier}_provider"] = provider
         cfg[f"{tier}_model"] = resolved
@@ -238,7 +277,7 @@ def _model_summary(cfg: Dict[str, Any]) -> str:
             "       /model <main|advisor> <provider> [model]\n"
             "       /model <model-id>                    — provider inferred from the id\n"
             "       /model set-key <provider>      — same as /apikey\n"
-            f"providers: {', '.join(_LLM_PROVIDERS)}")
+            f"providers: {', '.join(_provider_names(cfg))}")
 
 
 def _cmd_model(args, ctx, emit) -> Dict[str, Any]:
@@ -257,10 +296,10 @@ def _cmd_model(args, ctx, emit) -> Dict[str, Any]:
 
     if not rest:
         return {"response": f"usage: /model {head} <provider> [model]\n"
-                            f"providers: {', '.join(_LLM_PROVIDERS)}"}
+                            f"providers: {', '.join(_provider_names(cfg))}"}
 
     provider = rest[0].lower().strip()
-    if provider in _LLM_PROVIDERS:
+    if provider in _provider_names(cfg):
         model = rest[1] if len(rest) > 1 else None
     else:
         # Not a provider word — treat rest[0] as a bare model id and infer the
@@ -271,9 +310,15 @@ def _cmd_model(args, ctx, emit) -> Dict[str, Any]:
             return {"response": f"'{rest[0]}' is not a known provider, and its provider "
                                 "couldn't be inferred from the id.\n"
                                 f"give the provider explicitly: /model {prefix}<provider> {rest[0]}\n"
-                                f"providers: {', '.join(_LLM_PROVIDERS)}"}
+                                f"providers: {', '.join(_provider_names(cfg))}"}
         provider, model = detected, rest[0]
 
+    if provider in providers.profiles(cfg) and model:
+        if not providers.valid_model(model):
+            raise ValueError("Invalid model ID.")
+        models = cfg["custom_providers"][provider]["models"]
+        if model not in models:
+            models.append(model)
     if provider == "nvidia" and model:
         from hellhound.core.ai_utils import _NIM_OLD_DEFAULT
         if model == _NIM_OLD_DEFAULT:
@@ -284,41 +329,43 @@ def _cmd_model(args, ctx, emit) -> Dict[str, Any]:
 
     scope = "main model and advisor default" if len(tiers) == 2 else _label(tiers[0])
     out = f"{scope} → {provider} / {model}"
-    if not _has_key(cfg, provider):
+    if provider in providers.profiles(cfg) and not _has_key(cfg, provider):
+        out += f"\nEnter a separate key with /apikey {provider}."
+    elif not _has_key(cfg, provider):
         out += (f"\n[!] no {provider} API key stored yet — run "
                 f"`/apikey {provider}` or export {_PROVIDER_ENV.get(provider, 'the key')}")
     return {"response": out}
 
 
 def _cmd_apikey(args, ctx, emit, *, keyring=False) -> Dict[str, Any]:
+    cfg = load_config()
     if len(args) < 2:
-        cloud = ", ".join(p for p in _LLM_PROVIDERS if p != "ollama")
+        cloud = ", ".join(p for p in _provider_names(cfg) if p != "ollama")
         return {"response": f"usage: /apikey <provider>  (providers: {cloud})"}
 
     provider = args[0].lower().strip()
     key = args[1]
-    if provider not in _PROVIDER_ENV or not key.strip():
+    if provider == "ollama" or provider not in _provider_names(cfg) or not key.strip():
         return {"response": "Use a supported cloud provider and a nonempty key."}
 
-    cfg = load_config()
     if cfg.get("_config_error"):
         return {"response": "Configuration unreadable. No key saved."}
     fresh = _is_fresh_config(cfg)  # check BEFORE we populate api_keys below
-    providers = set(cfg.get("keyring_providers", []))
+    keyring_names = set(cfg.get("keyring_providers", []))
     if keyring:
         try:
             from keyring import set_password
-            set_password("beast-community", provider, key)
+            set_password("beast-community", providers.keyring_account(cfg, provider), key)
         except Exception:
             return {"response": "Keyring unavailable. Install the keyring extra and unlock your OS keyring."}
-        providers.add(provider)
+        keyring_names.add(provider)
         cfg.setdefault("api_keys", {}).pop(provider, None)
     else:
-        providers.discard(provider)
+        keyring_names.discard(provider)
         cfg.setdefault("api_keys", {})[provider] = key
     if cfg.get("ai_provider") == provider:
         cfg.pop("api_key", None)
-    cfg["keyring_providers"] = sorted(providers)
+    cfg["keyring_providers"] = sorted(keyring_names)
 
     # Storing the key used to be ALL this did. The orchestrator tier stayed on
     # the default local Ollama, so the very next message hit :11434 and returned
@@ -389,6 +436,7 @@ for _c in [
     Command("usage", description="estimate model tokens for this process", handler=local.usage),
     Command("setup", description="configure the main model and approval mode", handler=local.setup),
     Command("model", [], "show or set the LLM provider/model for main or advisor", "/model [<tier>] <provider> [model]", "config", _cmd_model),
+    Command("provider", description="register or list OpenAI-compatible providers", handler=_cmd_provider),
     Command("apikey", ["set-key"], "store an LLM provider API key (and adopt it on first run)", "/apikey <provider>", "config", _cmd_apikey),
     Command("agentic", [], "toggle the LangGraph agentic orchestrator (vs classic loop)", "/agentic on|off", "config", _cmd_agentic),
 ]:

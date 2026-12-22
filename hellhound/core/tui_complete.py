@@ -37,6 +37,8 @@ Suggestion = Tuple[str, str, str]
 
 
 _SUBCOMMANDS = {
+    ("/provider",): [("add", "Register a Chat Completions base URL and model"),
+                      ("list", "Show registered providers and models")],
     ("/model",): [("main", "Choose the main model"), ("advisor", "Optional agentic advisor")],
     ("/scope",): [("show", "View scope"), ("in:", "Preview a replacement"),
                   ("import", "Preview a JSON scope file"), ("cancel", "Discard preview"),
