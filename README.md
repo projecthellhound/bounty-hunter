@@ -17,13 +17,31 @@
 [![CI](https://github.com/projecthellhound/bounty-hunter/actions/workflows/ci.yml/badge.svg)](https://github.com/projecthellhound/bounty-hunter/actions/workflows/ci.yml)
 [![GitHub stars](https://img.shields.io/github/stars/projecthellhound/bounty-hunter?style=social)](https://github.com/projecthellhound/bounty-hunter/stargazers)
 
-**Ask Beast a question about your target. It chooses tools, reviews the results and shows you the evidence behind each answer.**
+**“Beast, where did we leave off?”**
+
+Resume a saved hunt. Beast can choose tools and explain the results. You decide what goes into the report.
+
+**[🐺 See Beast in action](#see-beast-in-action) · [🚀 Install Beast](#installation) · [📓 Try the notebook without an API key](#try-the-notebook)**
+
+[What's New](#whats-new) • [Architecture](#architecture) • [Features](#features) • [Models](#model-setup) • [Reports](#findings-and-reports) • [Commands](#commands) • [Contribute](#contributing)
 
 **Owned & developed by Project [Hellhound](https://hellhound.triopsecurity.com)**
 
-[📋 What's New](#whats-new) • [🏗️ Architecture](#architecture) • [🚀 Installation](#installation) • [🛠️ Features](#features) • [🤖 Models](#model-setup) • [📝 Reports](#findings-and-reports) • [⌨️ Commands](#commands) • [🤝 Contribute](#contributing)
+</div>
 
----
+## See Beast in action
+
+Three findings. Which one still needs a report? Type `/findings` to see where you left off.
+
+![Beast terminal showing three fictional findings in draft, reported and resolved states, with the export menu open](Images/beast-terminal.png)
+
+Press **Ctrl+F** and expand the draft. You can see what you expected, what happened and which evidence supports it.
+
+![Beast findings notebook showing the expanded invoice example, impact, suggested fix and evidence notes](Images/beast-findings.png)
+
+*Both screenshots use fictional records from atlas.test.* [Install Beast](#installation) to try the notebook yourself.
+
+<div align="center">
 
 ## Follow Our Social Accounts
 
@@ -44,13 +62,6 @@
 | **Scope preview** | Review allowed hosts and exclusions before saving a change. Reopening a workspace keeps its rules. |
 | **Findings notebook** | Press **Ctrl+F** to browse findings by severity. Export your evidence separately from the AI’s assessment. |
 | **Optional advisor** | Let a second model offer guidance in agentic mode. Your main model still writes the answer. |
-
-## Example
-
-> “Which observations can I back up with evidence? What’s still a guess?”
-
-Inspect each tool card as the hunt unfolds. Ask follow-up questions without repeating the context.
-Use `/sessions save` to keep a snapshot and `/sessions resume` to pick it up later.
 
 ## Architecture
 
@@ -165,6 +176,26 @@ pip install waymore arjun
 ```
 
 </details>
+
+## Try the notebook
+
+After [installation](#installation), launch `~/.local/bin/beast-community` and enter these commands
+one at a time. This local demo works without a model, API key or live target.
+
+```text
+/target atlas.test
+/program set atlas-demo
+/findings add high "Private invoices visible across workspaces"
+/findings set 1 expected "Only Team A can view its invoices."
+/findings set 1 actual "Team B could see the invoice total."
+/findings evidence 1 "Fictional invoice INV-042, two demo accounts"
+/findings
+```
+
+Use the number Beast returns if you already have findings. Press **Ctrl+F**, expand the card,
+then press **Esc**. Run `/report 1` to write a Markdown draft in your current directory.
+No report is submitted. For AI conversations, [choose a model](#model-setup) and use
+`/sessions save morning` and `/sessions resume morning` to pick up where you left off.
 
 ## Quick start
 
