@@ -466,3 +466,46 @@ def test_nvidia_no_hidden_reasoning_or_blank_replies(monkeypatch):
     for tools in (None, [{"type": "function"}]):
         result = ai_utils.call_nvidia("hello", "dummy", tools=tools)
         assert "no answer" in result and "private" not in result
+
+
+def test_nvidia_dynamic_catalog(monkeypatch):
+    response = Mock(status_code=200)
+    response.json.return_value = {"data": [
+        {"id": "vendor/new-model"}, {"id": "vendor/new-model"},
+        {"id": "vendor/embed-1"}, {"id": "vendor/reranker-1"},
+        {"id": "vendor/unknown", "supported_endpoints": ["/v1/embeddings"]},
+        {"id": "vendor/chat", "supported_endpoints": ["/v1/chat/completions"]},
+        {"id": "vendor/nonchat", "capabilities": {"chat": False}},
+        {"id": "bad|name"}, {"id": []}, None, {"id": ai_utils.NVIDIA_DEFAULT_MODEL},
+    ]}
+    monkeypatch.setattr(ai_utils.requests, "get", Mock(return_value=response))
+    assert ai_utils._nim_suggestions() == [ai_utils.NVIDIA_DEFAULT_MODEL, "vendor/chat", "vendor/new-model"]
+    response.json.return_value = {"data": [{"id": "new-vendor/future-model"}]}
+    assert ai_utils._nim_suggestions() == ["new-vendor/future-model"]
+
+
+def test_model_search_and_selection(monkeypatch):
+    import asyncio
+    from textual.widgets import OptionList
+    from hellhound.core import tui, agent
+    monkeypatch.setattr(tui, "_ai_readiness", lambda: [])
+    monkeypatch.setattr(agent, "_AGENT", None)
+    catalog = Mock(return_value=[{"name": name, "provider": "nvidia"}
+                                 for name in ("vendor/first", "qwen/new-model")])
+    monkeypatch.setattr(ai_utils, "list_available_models", catalog)
+
+    async def exercise():
+        app = tui.HellhoundApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("ctrl+s")
+            await app.workers.wait_for_complete()
+            await pilot.press("q", "w", "e", "n")
+            await pilot.pause()
+            rows = app.screen.query_one("#model-list", OptionList)
+            assert rows.option_count == 1
+            assert rows.get_option_at_index(0).id == "nvidia|qwen/new-model"
+            await pilot.press("enter", "enter")
+            await pilot.pause()
+            assert ai_utils.load_config()["orchestrator_model"] == "qwen/new-model"
+            catalog.assert_called_once()
+    asyncio.run(exercise())

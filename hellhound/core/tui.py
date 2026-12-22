@@ -669,6 +669,7 @@ class SettingsScreen(ModalScreen):
     #advisor-row Static { width: auto; padding: 0 1 0 0; color: #6b7280; }
     #advisor-row Button { height: 1; min-width: 10; border: none; padding: 0 1; }
     #advisor-note { height: auto; color: #848b97; padding: 0 0 1 0; }
+    #model-search { height: 1; border: none; padding: 0 1; }
     #model-list { height: 1fr; scrollbar-color: #5a1f27; border: round #22262f; }
     """
 
@@ -714,9 +715,11 @@ class SettingsScreen(ModalScreen):
                 yield Button(f"advisor: {'on' if advisor else 'off'}", id="advisor-toggle",
                              variant=("success" if advisor else "default"))
             yield Static("", id="advisor-note", markup=True)
+            yield Input(placeholder="Search by provider or model", id="model-search")
             yield OptionList(Option("Loading available models…", disabled=True), id="model-list")
 
     def on_mount(self) -> None:
+        self.query_one("#model-search", Input).focus()
         self._populate_models()
         self._sync_effort()
         self._sync_advisor_note()
@@ -742,6 +745,18 @@ class SettingsScreen(ModalScreen):
         if self.is_mounted:
             self.app.call_from_thread(self._show_models, models)
 
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "model-search" and hasattr(self, "_models"):
+            self._show_models(self._models)
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "model-search":
+            event.stop()
+            rows = self.query_one("#model-list", OptionList)
+            if rows.option_count and not rows.get_option_at_index(0).disabled:
+                rows.highlighted = 0
+            rows.focus()
+
     def _show_models(self, models) -> None:
         if not self.is_mounted:
             return
@@ -750,7 +765,14 @@ class SettingsScreen(ModalScreen):
         ol = self.query_one("#model-list", OptionList)
         ol.clear_options()
         prov, model, _ = self._cur()
-        if _has_key(self._cfg, "nvidia") and not any(m["provider"] == "nvidia" for m in models):
+        query = self.query_one("#model-search", Input).value.casefold().split()
+        if query:
+            models = [m for m in models if all(term in f"{m['provider']} {m['name']}".casefold()
+                                               for term in query)]
+            if not models:
+                ol.add_option(Option("No matches. Try another model or provider.", disabled=True))
+                return
+        elif _has_key(self._cfg, "nvidia") and not any(m["provider"] == "nvidia" for m in models):
             ol.add_option(Option("No NVIDIA suggestions available. Retry or use /model nvidia <model-id>.",
                                  id="__nim__", disabled=True))
         elif not models:
@@ -759,7 +781,7 @@ class SettingsScreen(ModalScreen):
         for m in models:
             p, name = str(m.get("provider", "")), str(m.get("name", ""))
             cur = " [#55ff55]● active[/]" if (p.lower() == prov and name == model) else ""
-            ol.add_option(Option(Content.from_markup(f"[{p.upper()}] {_rich_escape(name)}{cur}"),
+            ol.add_option(Option(Content.from_markup(f"{_rich_escape(p.upper())} · {_rich_escape(name)}{cur}"),
                                  id=f"{p}|{name}"))
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:

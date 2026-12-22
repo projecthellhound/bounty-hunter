@@ -255,8 +255,13 @@ to inspect your settings. Selecting a general model also sets the advisor defaul
 Nemotron 3.5 Lightning, the new default. Existing NVIDIA settings using the old Ultra
 default also load Lightning. Other custom selections stay unchanged.
 
-**Ctrl+S** and `/model` show a short list of chat models checked against NVIDIA’s public
-catalog. The list can be empty if the catalog is unreachable. A model that returns HTTP
+**Ctrl+S** and `/model` fetch NVIDIA’s public catalog each time you open them.
+Type a provider or model name in **Ctrl+S**, press **Enter** to focus the results, then
+choose with the arrow keys and **Enter**. You can also click a result.
+
+Beast filters out recognizable non-chat services. NVIDIA’s catalog does not always
+label chat support, so some suggestions may be incompatible. Browsing the list sends
+no inference requests. The list can be empty if the catalog is unreachable. A model that returns HTTP
 404 or 410 drops out of suggestions for the rest of the session. You can still specify
 another chat model with `/model nvidia <vendor/model-id>`. Access depends on your key
 and provider support. If NVIDIA goes 45 seconds without visible output, Beast stops

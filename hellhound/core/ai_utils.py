@@ -38,15 +38,34 @@ CONFIG_DIR = (
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
 # NIM's public list includes non-chat services and can lag behind retirements.
-# These are tested chat suggestions, not a restriction on explicit /model IDs.
+# Keep the default separate from discovery so new providers appear automatically.
 NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 _NIM_OLD_DEFAULT = "nvidia/nemotron-3-ultra-550b-a55b"
-_NIM_CHAT = (
-    NVIDIA_DEFAULT_MODEL,
-    "nvidia/nemotron-3.5-super-vl-120b-a12b",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-)
 _nim_unavailable = set()
+# The current catalog supplies IDs but no endpoint or task information.
+_NIM_NON_CHAT = re.compile(
+    r"(?:^|[./_-])(?:embed(?:ding)?s?|embedqa|rerank(?:er)?|retriev(?:er|al)|"
+    r"nemoretriever|nvclip|gliner\d*|pii|nemoguard|guard|moderation|classifier|"
+    r"detector|calibration|translate|decider|decision|starcoder2|asr|tts|"
+    r"speech|transcribe|diffusion|imagegen|segmentation|ocr)(?:[./_-]|$)", re.I
+)
+
+
+def _nim_chat_candidate(row):
+    if not isinstance(row, dict):
+        return False
+    name = row.get("id")
+    if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}", name):
+        return False
+    if name == _NIM_OLD_DEFAULT or name in _nim_unavailable:
+        return False
+    endpoints = row.get("supported_endpoints")
+    if isinstance(endpoints, list):
+        return any(str(ep).rstrip("/").endswith("chat/completions") for ep in endpoints)
+    capabilities = row.get("capabilities")
+    if isinstance(capabilities, dict) and isinstance(capabilities.get("chat"), bool):
+        return capabilities["chat"]
+    return not _NIM_NON_CHAT.search(name)
 
 
 def _nim_suggestions():
@@ -56,10 +75,10 @@ def _nim_suggestions():
                                 timeout=4, allow_redirects=False)
         if response.status_code != 200:
             return []
-        live = {m["id"] for m in response.json()["data"] if isinstance(m, dict) and "id" in m}
+        live = {m["id"] for m in response.json()["data"] if _nim_chat_candidate(m)}
     except (requests.RequestException, ValueError, KeyError, TypeError):
         return []
-    return [name for name in _NIM_CHAT if name in live and name not in _nim_unavailable]
+    return sorted(live, key=lambda name: (name != NVIDIA_DEFAULT_MODEL, name.casefold()))
 
 
 def strip_thinking_tags(text: str) -> str:
@@ -1033,7 +1052,7 @@ def _keyring_key(provider):
 
 def list_available_models() -> List[Dict[str, Any]]:
     """
-    Return local models and a curated set of cloud model suggestions.
+    Return local models and cloud model suggestions.
     """
     cfg = load_config()
     curr_prov = cfg.get("ai_provider", "ollama")
