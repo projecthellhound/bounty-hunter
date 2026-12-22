@@ -205,6 +205,8 @@ def _catalog_lines(cfg: Dict[str, Any]) -> List[str]:
         models = list_available_models()
     except Exception:
         models = []
+    if _has_key(cfg, "nvidia") and not any(m["provider"] == "nvidia" for m in models):
+        out.append("  NVIDIA suggestions unavailable. Retry or use /model nvidia <model-id>.")
     for m in models:
         prov, name = m.get("provider", ""), m.get("name", "")
         used = [_label(t) for t, (p, mod) in tier_now.items() if p == prov and mod == name and (t == "orchestrator" or (cfg.get("agentic_graph") and cfg.get("advisor_enabled")))]
@@ -272,6 +274,10 @@ def _cmd_model(args, ctx, emit) -> Dict[str, Any]:
                                 f"providers: {', '.join(_LLM_PROVIDERS)}"}
         provider, model = detected, rest[0]
 
+    if provider == "nvidia" and model:
+        from hellhound.core.ai_utils import _NIM_OLD_DEFAULT
+        if model == _NIM_OLD_DEFAULT:
+            return {"response": "That NVIDIA model is unavailable. Use /model nvidia for the current default."}
     model = _apply_provider(cfg, provider, model, tiers)
     if not save_config(cfg):
         return {"response": "Could not save model settings."}

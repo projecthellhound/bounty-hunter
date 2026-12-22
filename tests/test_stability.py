@@ -391,3 +391,78 @@ def test_user_saved_reply_is_unverified_and_separate_from_evidence():
     assert "private prompt" not in report and "<script>" not in report
     run("/target other.test", ctx)
     assert "No findings" in run("/findings", ctx)
+
+
+def test_nvidia_picker_filters_catalog_and_failed_chat_ids(monkeypatch):
+    monkeypatch.setattr(ai_utils, "_nim_unavailable", set())
+    monkeypatch.setenv("NVIDIA_API_KEY", "fake-private")
+    model = ai_utils.NVIDIA_DEFAULT_MODEL
+    def get(url, **kwargs):
+        assert "headers" not in kwargs
+        if "localhost" in url:
+            return Mock(status_code=503)
+        assert url == "https://integrate.api.nvidia.com/v1/models"
+        result = Mock(status_code=200)
+        result.json.return_value = {"data": [{"id": name} for name in
+                                    (model, ai_utils._NIM_OLD_DEFAULT, "vendor/embed", model)]}
+        return result
+
+    monkeypatch.setattr(ai_utils.requests, "get", get)
+    def names():
+        return [m["name"] for m in ai_utils.list_available_models() if m["provider"] == "nvidia"]
+    assert names() == [model]
+    for status in (404, 410):
+        ai_utils._nim_unavailable.clear()
+        monkeypatch.setattr(ai_utils.requests, "post", Mock(return_value=Mock(status_code=status)))
+        assert str(status) in ai_utils.call_nvidia("hello", "dummy")
+        assert names() == []
+    ai_utils._nim_unavailable.clear()
+    monkeypatch.setattr(ai_utils.requests, "get", Mock(side_effect=ai_utils.requests.Timeout))
+    assert names() == []
+
+
+def test_nvidia_default_and_custom_switch():
+    old = ai_utils._NIM_OLD_DEFAULT
+    ai_utils.save_config({"ai_provider": "nvidia", "ai_model": old,
+                          "synthesizer_provider": "ollama", "synthesizer_model": "local"})
+    cfg = ai_utils.load_config()
+    assert cfg["orchestrator_model"] == cfg["ai_model"] == ai_utils.NVIDIA_DEFAULT_MODEL
+    assert cfg["synthesizer_model"] == "local"
+    run("/model nvidia vendor/new-chat", {})
+    assert "unavailable" in run("/model nvidia " + old, {})
+    assert ai_utils.load_config()["orchestrator_model"] == "vendor/new-chat"
+
+
+def test_nvidia_timeout_and_late_tokens(monkeypatch):
+    import threading
+    release = threading.Event()
+    finished = threading.Event()
+    tokens = []
+
+    def stalled(*args, **kwargs):
+        release.wait(2)
+        response = Mock(status_code=200)
+        response.iter_lines.return_value = [b'data: {"choices":[{"delta":{"content":"late"}}]}']
+        response.close.side_effect = finished.set
+        return response
+
+    post = Mock(side_effect=stalled)
+    monkeypatch.setattr(ai_utils.requests, "post", post)
+    try:
+        result, usage = ai_utils.call_nvidia("hello", "fake-private", timeout=0.1,
+                                              on_token=tokens.append, return_usage=True)
+        assert "No visible reply" in result and "fake-private" not in result and usage is None
+    finally:
+        release.set()
+    assert finished.wait(2) and not tokens
+    assert post.call_count == 1
+
+
+def test_nvidia_no_hidden_reasoning_or_blank_replies(monkeypatch):
+    response = Mock(status_code=200)
+    response.json.return_value = {"choices": [{"message": {"reasoning_content": "private"}}]}
+    response.iter_lines.return_value = [b'data: {"choices":[{"delta":{"reasoning_content":"private"}}]}']
+    monkeypatch.setattr(ai_utils.requests, "post", Mock(return_value=response))
+    for tools in (None, [{"type": "function"}]):
+        result = ai_utils.call_nvidia("hello", "dummy", tools=tools)
+        assert "no answer" in result and "private" not in result

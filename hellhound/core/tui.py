@@ -714,7 +714,7 @@ class SettingsScreen(ModalScreen):
                 yield Button(f"advisor: {'on' if advisor else 'off'}", id="advisor-toggle",
                              variant=("success" if advisor else "default"))
             yield Static("", id="advisor-note", markup=True)
-            yield OptionList(id="model-list")
+            yield OptionList(Option("Loading available models…", disabled=True), id="model-list")
 
     def on_mount(self) -> None:
         self._populate_models()
@@ -732,17 +732,29 @@ class SettingsScreen(ModalScreen):
             note.update("Advisor off — one model chooses tools and writes answers.")
 
     # -- models --
+    @work(thread=True, exclusive=True, group="model-catalog")
     def _populate_models(self) -> None:
         from hellhound.core.ai_utils import list_available_models
+        try:
+            models = list_available_models()
+        except Exception:
+            models = []
+        if self.is_mounted:
+            self.app.call_from_thread(self._show_models, models)
+
+    def _show_models(self, models) -> None:
+        if not self.is_mounted:
+            return
+        from hellhound.core.commands import _has_key
+        self._models = models
         ol = self.query_one("#model-list", OptionList)
         ol.clear_options()
         prov, model, _ = self._cur()
-        try:
-            models = list_available_models()
-        except Exception:  # noqa: BLE001
-            models = []
-        if not models:
-            ol.add_option(Option("[dim]no models — add a key with /apikey, or run ollama[/dim]", id="__none__"))
+        if _has_key(self._cfg, "nvidia") and not any(m["provider"] == "nvidia" for m in models):
+            ol.add_option(Option("No NVIDIA suggestions available. Retry or use /model nvidia <model-id>.",
+                                 id="__nim__", disabled=True))
+        elif not models:
+            ol.add_option(Option("No models — add a key with /apikey, or run Ollama", disabled=True))
             return
         for m in models:
             p, name = str(m.get("provider", "")), str(m.get("name", ""))
@@ -759,7 +771,7 @@ class SettingsScreen(ModalScreen):
         _apply_provider(self._cfg, prov.lower(), name)  # both tiers
         if not self._save_settings():
             return
-        self._populate_models()
+        self._show_models(self._models)
         self._sync_effort()
         self._refresh_head()
 
@@ -865,6 +877,10 @@ class SetupScreen(ModalScreen):
         cfg = load_config()
         provider = self.query_one("#setup-provider", Select).value
         model = self.query_one("#setup-model", Input).value.strip()
+        from hellhound.core.ai_utils import _NIM_OLD_DEFAULT
+        if provider == "nvidia" and model == _NIM_OLD_DEFAULT:
+            self.notify("That NVIDIA model is unavailable. Clear the ID for the default.", severity="error")
+            return
         _apply_provider(cfg, provider, model or None, ("orchestrator",))
         cfg["main_configured"] = True
         cfg["agentic_graph"] = self.query_one("#setup-approval", Checkbox).value

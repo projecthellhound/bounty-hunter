@@ -37,23 +37,30 @@ CONFIG_DIR = (
 )
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
-# Default NVIDIA NIM model used when nothing else is configured. NVIDIA
-# periodically retires model IDs (they return HTTP 410 Gone past an
-# announced end-of-life date — nemotron-3-super-120b-a12b hit this on
-# 2026-10-03), so this is a single named constant rather than a string
-# repeated at every call site, to make swapping the default a one-line
-# change instead of a grep-and-replace across the file.
-#
-# IMPORTANT: this is only ever a *default suggestion* — one NVIDIA NIM API
-# key (an nvapi-... key from build.nvidia.com) works against ANY model NIM
-# serves, current or future. A researcher is never limited to this name:
-# `/model orchestrator nvidia <any-nim-model-id>` or
-# `/model synthesizer nvidia <any-nim-model-id>` accepts whatever model
-# string NVIDIA is currently serving, with no whitelist check — see
-# handle_model() in commands.py. Update this constant when NVIDIA retires
-# the current default; it does not need to be "the best" model, just a
-# live one, since the researcher can always override it per-tier.
-NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+# NIM's public list includes non-chat services and can lag behind retirements.
+# These are tested chat suggestions, not a restriction on explicit /model IDs.
+NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+_NIM_OLD_DEFAULT = "nvidia/nemotron-3-ultra-550b-a55b"
+_NIM_CHAT = (
+    NVIDIA_DEFAULT_MODEL,
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+)
+_nim_unavailable = set()
+
+
+def _nim_suggestions():
+    """Refresh without credentials. Don't recommend stale IDs during an outage."""
+    try:
+        response = requests.get("https://integrate.api.nvidia.com/v1/models",
+                                timeout=4, allow_redirects=False)
+        if response.status_code != 200:
+            return []
+        live = {m["id"] for m in response.json()["data"] if isinstance(m, dict) and "id" in m}
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        return []
+    return [name for name in _NIM_CHAT if name in live and name not in _nim_unavailable]
+
 
 def strip_thinking_tags(text: str) -> str:
     """
@@ -242,6 +249,11 @@ def load_config() -> Dict[str, Any]:
                     data["synthesizer_provider"] = data.get("orchestrator_provider") or legacy_prov
                 if "synthesizer_model" not in data:
                     data["synthesizer_model"] = data.get("orchestrator_model") or legacy_model
+                # Upgrade only the obsolete bundled NVIDIA default, including old split configs.
+                for tier in ("ai", "orchestrator", "synthesizer"):
+                    if (data.get(f"{tier}_provider") in ("nvidia", "nim")
+                            and data.get(f"{tier}_model") == _NIM_OLD_DEFAULT):
+                        data[f"{tier}_model"] = NVIDIA_DEFAULT_MODEL
                 return data
             raise ValueError("Expected a configuration object")
     except Exception as e:
@@ -1021,7 +1033,7 @@ def _keyring_key(provider):
 
 def list_available_models() -> List[Dict[str, Any]]:
     """
-    Returns a comprehensive list of all accessible local and cloud models.
+    Return local models and a curated set of cloud model suggestions.
     """
     cfg = load_config()
     curr_prov = cfg.get("ai_provider", "ollama")
@@ -1057,28 +1069,9 @@ def list_available_models() -> List[Dict[str, Any]]:
     except Exception:
         pass
 
-    # 2. Check NVIDIA NIM
-    # NOTE: this is a curated set of SUGGESTIONS for display only — NOT a
-    # whitelist. One NVIDIA NIM API key works against any model ID NIM
-    # serves, so `/model orchestrator nvidia <any-nim-model-id>` (or
-    # synthesizer) accepts anything, even a model not listed here. NVIDIA
-    # retires model IDs over time (see NVIDIA_DEFAULT_MODEL's docstring) —
-    # if one of these ever 404s/410s, swap it below; the researcher is
-    # never stuck waiting on this list to be updated to use a new model.
     nv_key = api_keys.get("nvidia") or os.environ.get("NVIDIA_API_KEY") or (cfg.get("api_key") if str(cfg.get("api_key", "")).startswith("nvapi-") else None)
     if nv_key:
-        # One NIM key unlocks every model, so only SURFACE the strong ones that
-        # are actually LIVE — NVIDIA retires IDs constantly, and a dead one just
-        # 410s/404s into a confusing "blank response". These were verified live
-        # (2026-12-04); the old llama-3.3-70b / deepseek-r1 / mistral-large-2
-        # entries had all been retired. Re-probe with GET /v1/models if one dies.
-        nim_models = [
-            NVIDIA_DEFAULT_MODEL,                          # nemotron-3-ultra-550b — strongest, default
-            "nvidia/nemotron-3.5-super-vl-120b-a12b",     # 3.5 super — strong, multimodal
-            "nvidia/nemotron-3.5-lightning-30b-a3b",      # 3.5 lightning — fast
-            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",  # reasoning
-        ]
-        for nm in nim_models:
+        for nm in _nim_suggestions():
             is_curr = (curr_prov in ("nvidia", "nim") and curr_mod == nm)
             models_list.append({
                 "name": nm,
@@ -1259,33 +1252,15 @@ def call_ai(prompt: str, provider: str, api_key: str, model: str = None, timeout
     return strip_thinking_tags(res) if isinstance(res, str) else res
 
 def _format_nvidia_nim_error(r: "requests.Response", model: str, role: str) -> str:
-    """
-    Turns a non-200 NVIDIA NIM response into a message a researcher can
-    actually act on. 410 Gone specifically means the model ID itself has
-    passed its announced end-of-life date and NVIDIA has pulled it from
-    serving entirely (this happened to nemotron-3-super-120b-a12b on
-    2026-10-03) — retrying, waiting, or re-checking the API key does
-    nothing for a 410; the only fix is picking a different model. A plain
-    "NIM returned 410 - {...}" dump doesn't tell you that, so this
-    special-cases it (and the closely related 404, which NIM also uses for
-    an unrecognized model ID) with the actual fix inline.
-    """
-    if r.status_code in (410, 404):
-        return (
-            f"Error: NVIDIA NIM no longer serves model '{model}' (HTTP {r.status_code}) — "
-            f"it's been retired/renamed, not a transient failure. Your NVIDIA API key still works "
-            f"fine against any OTHER model NIM serves. Pick a current one and switch with:\n"
-            f"  /model {role} nvidia <model-id>\n"
-            f"(current NIM model IDs: https://build.nvidia.com/models — e.g. {NVIDIA_DEFAULT_MODEL})"
-        )
+    if r.status_code in (404, 410):
+        _nim_unavailable.add(model)
+        return (f"Error: NVIDIA chat model {model} is unavailable (HTTP {r.status_code}). "
+                "Choose another model in Ctrl+S or use /model nvidia <model-id>.")
+    if r.status_code in (401, 403):
+        return f"Error: NVIDIA denied access to {model}. Check /apikey nvidia and model permissions."
     if r.status_code == 429:
-        return (
-            f"Error: NVIDIA NIM rate-limited the {role} model '{model}' (HTTP 429) after a retry — "
-            f"you're sending requests faster than your key's current rate limit allows. This clears "
-            f"on its own; if it keeps happening on long engagements, slow down or check your usage "
-            f"tier at https://build.nvidia.com."
-        )
-    return f"Error: NVIDIA NIM API returned {r.status_code} - {r.text[:200]}"
+        return "Error: NVIDIA rate limit reached. Wait before trying again."
+    return f"Error: NVIDIA chat request for {model} failed (HTTP {r.status_code})."
 
 
 def ask_neural_core(prompt: str, model: str = None, system_prompt: str = None, timeout: int = 300, role: str = "orchestrator", thinking: bool = False, max_tokens: int = None, history: list = None, on_token: Optional[Callable[[str], None]] = None, return_usage: bool = False, cancel_check: Optional[Callable[[], bool]] = None, tools: Optional[List[Dict[str, Any]]] = None, tool_choice: str = "auto") -> Union[Optional[str], Tuple[Optional[str], Optional[int]]]:
@@ -1326,82 +1301,10 @@ def ask_neural_core(prompt: str, model: str = None, system_prompt: str = None, t
     return response
 
 
-def _post_with_retry(
-    url: str,
-    headers: dict,
-    payload: dict,
-    timeout: int,
-    stream: bool = False,
-    max_attempts: int = 4,
-) -> Tuple[Optional[requests.Response], Optional[BaseException]]:
-    """POST with real retry + exponential backoff, covering both HTTP-level
-    failures (5xx, 429) AND network-level exceptions.
-
-    Before this existed, a bad status code (5xx/429) got exactly ONE retry
-    with a short fixed sleep, but a connection drop, read timeout, DNS
-    blip, or any other `requests` exception mid-call got ZERO retries —
-    it fell straight through to the generic `except Exception` at the
-    bottom of call_nvidia and the whole turn died immediately. In
-    practice "the model failed" and "the cloud connection hiccuped" are
-    both common and both transient, and conflating them with a hard,
-    single-shot give-up is why one bad network moment could kill an
-    entire orchestrator turn and force the researcher to type "continue".
-
-    4xx errors OTHER than 429 (bad request, bad auth, unknown model) are
-    NOT retried — retrying those just burns time on something that will
-    never succeed without the request itself changing.
-
-    Returns (response, None) on eventual success (incl. a final non-2xx
-    response the caller still needs to format into an error — e.g. a
-    persistent 4xx), or (last_response_or_None, last_exception) once
-    every attempt is exhausted on a retryable failure.
-    """
-    backoff = 1.5
-    last_exc: Optional[BaseException] = None
-    last_resp: Optional[requests.Response] = None
-
-    for attempt in range(max_attempts):
-        try:
-            r = requests.post(url, headers=headers, json=payload, timeout=timeout, stream=stream)
-        except (
-            requests.exceptions.ConnectionError,
-            requests.exceptions.Timeout,
-            requests.exceptions.ChunkedEncodingError,
-            requests.exceptions.RequestException,
-        ) as e:
-            last_exc = e
-            if attempt == max_attempts - 1:
-                break
-            time.sleep(backoff)
-            backoff = min(backoff * 2, 12.0)
-            continue
-
-        if r.status_code == 429:
-            last_resp, last_exc = r, None
-            if attempt == max_attempts - 1:
-                break
-            retry_after = r.headers.get("Retry-After") or r.headers.get("retry-after")
-            try:
-                wait = min(float(retry_after), 12.0) if retry_after else backoff
-            except (TypeError, ValueError):
-                wait = backoff
-            time.sleep(wait)
-            backoff = min(backoff * 2, 12.0)
-            continue
-
-        if r.status_code >= 500:
-            last_resp, last_exc = r, None
-            if attempt == max_attempts - 1:
-                break
-            time.sleep(backoff)
-            backoff = min(backoff * 2, 12.0)
-            continue
-
-        # Success, or a non-retryable 4xx — either way the caller decides
-        # what to do with the status code.
-        return r, None
-
-    return last_resp, last_exc
+def _nim_post(url, headers, payload, timeout, stream):
+    # Do not silently replay a potentially billable request after a timeout.
+    return requests.post(url, headers=headers, json=payload, timeout=(min(8, timeout), timeout),
+                         stream=stream, allow_redirects=False)
 
 
 def _parse_native_tool_calls(tool_calls: List[Dict[str, Any]]):
@@ -1537,22 +1440,59 @@ def _parse_gemini_function_calls(parts: List[Dict[str, Any]]):
     return _single_or_list(out)
 
 
-def call_nvidia(prompt: str, api_key: str, model: str = "meta/llama-3.1-70b-instruct", timeout: int = 60, history: list = None, system_prompt: str = None, thinking: bool = False, max_tokens: int = None, on_token: Optional[Callable[[str], None]] = None, return_usage: bool = False, cancel_check: Optional[Callable[[], bool]] = None, tools: Optional[List[Dict[str, Any]]] = None, role: str = "orchestrator", tool_choice: str = "auto") -> Union[Optional[str], Tuple[Optional[str], Optional[int]]]:
-    """REST call to NVIDIA NIM OpenAI-compatible API with SSE streaming. Supports native tool calling.
+def call_nvidia(prompt: str, api_key: str, model: str = NVIDIA_DEFAULT_MODEL, timeout: int = 60, history: list = None, system_prompt: str = None, thinking: bool = False, max_tokens: int = None, on_token: Optional[Callable[[str], None]] = None, return_usage: bool = False, cancel_check: Optional[Callable[[], bool]] = None, tools: Optional[List[Dict[str, Any]]] = None, role: str = "orchestrator", tool_choice: str = "auto") -> Union[Optional[str], Tuple[Optional[str], Optional[int]]]:
+    """Bound the wait for a visible response even if SSE keepalives never stop."""
+    from queue import Empty, Queue
 
-    tool_choice: "auto" (default) lets the model decide whether to call a
-    tool — used for the orchestrator, which parses the returned
-    `tool_calls` object. "none" attaches the same `tools` schema (so the
-    model stays in the same tool-aware frame of reference — it knows
-    calling is a thing it *could* do, it's just off right now) but
-    forbids it from actually calling one, which is what the synthesizer
-    uses: it keeps the model from treating "write the final answer" as a
-    schema-free completion where raw tool-call-shaped JSON sitting in its
-    own recent history can get echoed back as if it were prose. With
-    tool_choice="none" the response is guaranteed plain `content`, so
-    this stays on the normal streaming path rather than the
-    tool_calls-parsing one below.
-    """
+    wait = min(timeout, 45)
+    events = Queue()
+    stopped = threading.Event()
+
+    def run():
+        try:
+            result = _nim_request(prompt, api_key, model, wait, history, system_prompt, thinking,
+                                  max_tokens, emit, return_usage, stopped.is_set, tools, role, tool_choice)
+        except Exception as exc:
+            msg = f"Error: NVIDIA request failed ({type(exc).__name__})."
+            result = (msg, None) if return_usage else msg
+        events.put(("done", result))
+
+    def emit(token):
+        if token and not stopped.is_set():
+            events.put(("token", token))
+
+    deadline = time.monotonic() + wait
+    threading.Thread(target=run, daemon=True).start()
+    try:
+        while True:
+            if cancel_check and cancel_check():
+                return (None, None) if return_usage else None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                msg = _nim_timeout(model, wait)
+                return (msg, None) if return_usage else msg
+            try:
+                kind, value = events.get(timeout=min(remaining, 0.2))
+            except Empty:
+                continue
+            if kind == "done":
+                return value
+            if value.strip():
+                deadline = time.monotonic() + wait
+            if on_token:
+                on_token(value)
+    finally:
+        stopped.set()
+
+
+def _nim_timeout(model, wait):
+    return (f"Error: No visible reply from NVIDIA {model} for {wait:g}s. "
+            "Retry or select another model with Ctrl+S.")
+
+
+def _nim_request(prompt, api_key, model, timeout, history, system_prompt, thinking, max_tokens,
+                 on_token, return_usage, cancel_check, tools, role, tool_choice):
+    r = None
     try:
         url = "https://integrate.api.nvidia.com/v1/chat/completions"
         headers = {
@@ -1579,9 +1519,7 @@ def call_nvidia(prompt: str, api_key: str, model: str = "meta/llama-3.1-70b-inst
             # NVIDIA ships a new model ID under an existing vendor (e.g. a
             # new nemotron generation) since the literal string was never
             # in the list; keyword matching keeps working for any future
-            # model from these vendors without needing a code update. Any
-            # NVIDIA NIM API key works against any model NIM serves, so
-            # this is purely a routing convenience, never a restriction —
+            # model from these vendors without needing a code update. This
             # falls back to "nvidia/" (NVIDIA's own namespace) for anything
             # that doesn't match a known vendor keyword.
             model_lower = model.lower()
@@ -1642,15 +1580,7 @@ def call_nvidia(prompt: str, api_key: str, model: str = "meta/llama-3.1-70b-inst
         if tools and tool_choice != "none":
             # Disable streaming for tool calling — simpler to parse non-streamed tool_calls
             payload["stream"] = False
-            r, net_err = _post_with_retry(url, headers, payload, timeout, stream=False)
-            if r is None:
-                # Every attempt failed on a connection-level exception (no
-                # HTTP response ever came back to format a status-code
-                # error from) — this used to be an instant, zero-retry
-                # failure; _post_with_retry already retried it with
-                # backoff before giving up.
-                err = f"Error: NVIDIA NIM connection failed after retries ({net_err})"
-                return (err, None) if return_usage else err
+            r = _nim_post(url, headers, payload, timeout, stream=False)
             if r.status_code != 200:
                 err = _format_nvidia_nim_error(r, model, role)
                 return (err, None) if return_usage else err
@@ -1683,12 +1613,13 @@ def call_nvidia(prompt: str, api_key: str, model: str = "meta/llama-3.1-70b-inst
                 choice.get("finish_reason") == "length"
                 or content.count("{") > content.count("}")
             )
-            if _tc_truncated and tool_choice == "auto":
+            if _tc_truncated and tool_choice == "auto" and not cancel_check():
                 payload["max_tokens"] = max(resolved_max_tokens * 2, 16384)
                 payload["tool_choice"] = "required"
-                r2, _ = _post_with_retry(url, headers, payload, timeout, stream=False)
-                if r2 is not None and r2.status_code == 200:
-                    data = r2.json()
+                r.close()
+                r = _nim_post(url, headers, payload, timeout, stream=False)
+                if r.status_code == 200:
+                    data = r.json()
                     usage_tokens = data.get("usage", {}).get("completion_tokens") or usage_tokens
                     choice = data.get("choices", [{}])[0]
                     msg = choice.get("message", {})
@@ -1697,24 +1628,15 @@ def call_nvidia(prompt: str, api_key: str, model: str = "meta/llama-3.1-70b-inst
                         if result is not None:
                             return (result, usage_tokens) if return_usage else result
                     content = msg.get("content", "") or content
-            # No tool call — return text content, falling back to the model's
-            # reasoning_content if it left `content` empty (same reasoning-model
-            # quirk the streaming path handles above).
-            if not (content or "").strip():
-                content = msg.get("reasoning_content", "") or content
-            text = strip_thinking_tags(content) or None
+            text = strip_thinking_tags(content) or f"Error: NVIDIA {model} returned no answer. Try another model with Ctrl+S."
             return (text, usage_tokens) if return_usage else text
 
-        r, net_err = _post_with_retry(url, headers, payload, timeout, stream=True)
-        if r is None:
-            err = f"Error: NVIDIA NIM connection failed after retries ({net_err})"
-            return (err, None) if return_usage else err
+        r = _nim_post(url, headers, payload, timeout, stream=True)
         if r.status_code != 200:
             err = _format_nvidia_nim_error(r, model, role)
             return (err, None) if return_usage else err
 
         full_response = []
-        reasoning_response = []  # fallback when a reasoning model leaves content empty
         token_count = 0
         usage_tokens = None
         repeat_guard = _RepetitionGuard()
@@ -1735,8 +1657,7 @@ def call_nvidia(prompt: str, api_key: str, model: str = "meta/llama-3.1-70b-inst
                 try:
                     chunk = json.loads(data_str)
                     if chunk.get("error"):
-                        err_msg = chunk["error"].get("message") or str(chunk["error"])
-                        err = f"Error: NVIDIA NIM API error - {err_msg}"
+                        err = f"Error: NVIDIA streaming failed for {model}. Retry or switch models."
                         return (err, None) if return_usage else err
                     # Capture authoritative usage from final chunk if present
                     if chunk.get("usage"):
@@ -1761,12 +1682,6 @@ def call_nvidia(prompt: str, api_key: str, model: str = "meta/llama-3.1-70b-inst
                             )
                             continue
                         token = delta.get("content", "")
-                        # delta.get("reasoning_content") is the model's internal
-                        # CoT (nemotron, deepseek-r1). We don't stream it to keep
-                        # the chat clean — but we DO keep a copy, because some
-                        # reasoning models spend their whole budget here and
-                        # leave `content` empty; without a fallback the beast
-                        # returns nothing and the chat looks like it died.
                         if token:
                             full_response.append(token)
                             token_count += 1
@@ -1774,10 +1689,6 @@ def call_nvidia(prompt: str, api_key: str, model: str = "meta/llama-3.1-70b-inst
                                 stream_filter.feed(token)
                             if repeat_guard.feed(token):
                                 break
-                        else:
-                            rtok = delta.get("reasoning_content", "")
-                            if rtok:
-                                reasoning_response.append(rtok)
                 except json.JSONDecodeError:
                     continue
 
@@ -1785,19 +1696,19 @@ def call_nvidia(prompt: str, api_key: str, model: str = "meta/llama-3.1-70b-inst
             stream_filter.flush()
 
         result = "".join(full_response).strip()
-        if not result and reasoning_response:
-            # The model answered entirely inside reasoning_content (and never
-            # emitted a real content token) — use that rather than hand the user
-            # an empty reply. strip_thinking_tags below trims any <think> markup.
-            result = "".join(reasoning_response).strip()
-        cleaned = strip_thinking_tags(result)
-        text = cleaned if cleaned else None
+        text = strip_thinking_tags(result) or f"Error: NVIDIA {model} returned no answer. Try another model with Ctrl+S."
         if return_usage:
             return (text, usage_tokens if usage_tokens is not None else token_count)
         return text
-    except Exception as e:
-        err = f"Error: NVIDIA NIM connection failed ({str(e)})"
-        return (err, None) if return_usage else err
+    except requests.Timeout:
+        err = _nim_timeout(model, timeout)
+    except Exception as exc:
+        err = f"Error: NVIDIA chat request failed ({type(exc).__name__}). Check your connection and model."
+    finally:
+        if r is not None:
+            r.close()
+    return (err, None) if return_usage else err
+
 
 def call_openai(prompt: str, api_key: str, model: str = "gpt-4o", timeout: int = 30, history: list = None, system_prompt: str = None, thinking: bool = False, max_tokens: int = None, on_token: Optional[Callable[[str], None]] = None, return_usage: bool = False, cancel_check: Optional[Callable[[], bool]] = None, tools: Optional[List[Dict[str, Any]]] = None) -> Union[Optional[str], Tuple[Optional[str], Optional[int]]]:
     """REST call to OpenAI Chat Completions API with SSE streaming. Supports native tool calling."""

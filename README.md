@@ -251,6 +251,17 @@ to inspect your settings. Selecting a general model also sets the advisor defaul
 | Change only the main model | `/model main ollama qwen2.5:32b` |
 | Configure optional guidance | `/model advisor openai gpt-4o` |
 
+**NVIDIA NIM** · Enter your key with `/apikey nvidia`. Use `/model nvidia` to select
+Nemotron 3.5 Lightning, the new default. Existing NVIDIA settings using the old Ultra
+default also load Lightning. Other custom selections stay unchanged.
+
+**Ctrl+S** and `/model` show a short list of chat models checked against NVIDIA’s public
+catalog. The list can be empty if the catalog is unreachable. A model that returns HTTP
+404 or 410 drops out of suggestions for the rest of the session. You can still specify
+another chat model with `/model nvidia <vendor/model-id>`. Access depends on your key
+and provider support. If NVIDIA goes 45 seconds without visible output, Beast stops
+waiting and suggests switching models. A timeout alone does not mean a model is retired.
+
 On a fresh configuration, the first saved cloud key selects that provider. To use an advisor,
 enable **agentic mode and advisor** in **Ctrl+S**. The advisor gives guidance during the loop.
 The main model still writes the response. The advisor may make additional billable requests and
