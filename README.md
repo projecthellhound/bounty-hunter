@@ -19,7 +19,7 @@
 
 **Ask Beast a question about your target. It chooses tools, reviews the results and shows you the evidence behind each answer.**
 
-**Owned & developed by [Project Hellhound](https://hellhound.triopsecurity.com)**
+**Owned & developed by Project [Hellhound](https://hellhound.triopsecurity.com)**
 
 [📋 What's New](#whats-new) • [🏗️ Architecture](#architecture) • [🚀 Installation](#installation) • [🛠️ Features](#features) • [🤖 Models](#model-setup) • [⌨️ Commands](#commands) • [🤝 Contribute](#contributing)
 
@@ -363,11 +363,9 @@ Enterprise uses separate orchestration and report-writing roles.
 
 <div align="center">
 
-**Beast is owned and developed by Project Hellhound.**
+**Beast is owned and developed by Project [Hellhound](https://hellhound.triopsecurity.com).**
 
 <a href="https://hellhound.triopsecurity.com"><img src="Images/project-hellhound-logo.png" width="112" alt="Project Hellhound"></a>
-
-[![Visit hellhound.triopsecurity.com](https://img.shields.io/badge/Visit-hellhound.triopsecurity.com-cb1628?style=for-the-badge)](https://hellhound.triopsecurity.com)
 
 </div>
 
