@@ -367,6 +367,8 @@ Enterprise uses separate orchestration and report-writing roles.
 
 <a href="https://hellhound.triopsecurity.com"><img src="Images/project-hellhound-logo.png" width="112" alt="Project Hellhound"></a>
 
+[![Visit Hellhound](https://img.shields.io/badge/Visit-Hellhound-cb1628?style=for-the-badge)](https://hellhound.triopsecurity.com)
+
 </div>
 
 ---
