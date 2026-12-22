@@ -16,8 +16,7 @@ Slim slash-command layer for the Community TUI.
 
 Exposes the two names the real TUI imports — COMMAND_REGISTRY (for the command
 palette) and dispatch() (slash commands + plain-language routing to the agent).
-The Enterprise command surface (programs, findings, reports, hunt/autopilot,
-integrations) is intentionally not here — this edition is recon-only.
+Workspace and reporting commands are local and never invoke tools or models.
 """
 import os
 import shlex
@@ -372,13 +371,15 @@ for _c in [
     Command("scope", [], "preview, confirm or view scope", "/scope [in: hosts out: exclusions]", "recon", local.scope),
     Command("show", [], "show what recon has discovered so far", "/show", "recon", _cmd_show),
     Command("findings", description="record findings, evidence and report status locally", handler=local.findings),
+    Command("program", description="group targets locally without changing scope", usage="/program list|show <name>|set <name>|clear", handler=local.program),
+    Command("report", description="write one finding without conversation or file contents", usage="/report <number> [md|html|text|json] [path]", handler=local.report),
     Command("export", [], "export findings, observations and the latest AI answer", "/export json|text|md|html [path]", "recon", local.export),
     Command("targets", description="list saved targets and scope counts", handler=local.targets),
     Command("status", ["config"], "show model, mode, scope and chat status", handler=local.status),
     Command("doctor", description="check local dependencies and configuration", handler=local.doctor),
     Command("privacy", description="explain data storage and sharing", handler=local.privacy),
-    Command("sessions", description="show, save or resume this target's chat", handler=local.sessions),
-    Command("delete", description="review deletion of this target's state and saved chat", handler=local.delete),
+    Command("sessions", description="list, save or resume named chats, or start new context", handler=local.sessions),
+    Command("delete", description="review deletion of this target's state, attachments and chats", handler=local.delete),
     Command("usage", description="estimate model tokens for this process", handler=local.usage),
     Command("setup", description="configure the main model and approval mode", handler=local.setup),
     Command("model", [], "show or set the LLM provider/model for main or advisor", "/model [<tier>] <provider> [model]", "config", _cmd_model),

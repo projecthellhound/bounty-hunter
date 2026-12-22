@@ -117,13 +117,7 @@ class Target:
     host: str = ""  # real, connectable host[:port] — see extract_raw_host(). `name`
                      # is the filesystem-safe folder name and must NEVER be used to
                      # build an actual URL/hostname (colons get mangled to underscores).
-    program: str = ""  # safe-name of the bug-bounty PROGRAM/engagement this target
-                        # belongs to (e.g. "agov-engagement"), if any — see
-                        # get_program_dir() / attach_target_to_program() below. A
-                        # single program can have many in-scope domains, each its
-                        # own Target (own findings/session/state), grouped by this
-                        # field so they can be listed and scoped together instead
-                        # of each one being a disconnected flat target.
+    program: str = ""  # Local grouping label only. Never implies shared scope.
 
     def to_dict(self) -> Dict[str, Any]:
         return {

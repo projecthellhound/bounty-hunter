@@ -44,8 +44,13 @@ _SUBCOMMANDS = {
     ("/export",): [(f, "Export report") for f in ("json", "text", "md", "html")],
     ("/findings",): [("add", "Record a finding with severity and title"),
                      ("evidence", "Append an evidence note by number"),
+                     ("attach", "Copy a file locally · attach <number> <path>"),
+                     ("set", "Set summary, steps, expected, actual, impact or fix"),
                      ("status", "Set draft, reported, resolved or dismissed")],
-    ("/sessions",): [("save", "Save current chat"), ("resume", "Restore saved chat")],
+    ("/sessions",): [("list", "Show named chats"), ("new", "Clear active context"),
+                     ("save", "Save chat [name]"), ("resume", "Restore chat [name]")],
+    ("/program",): [("list", "List grouped targets"), ("show", "Filter by program name"),
+                    ("set", "Group current target"), ("clear", "Ungroup current target")],
     ("/agentic",): [("on", "Enable approvals"), ("off", "Classic mode")],
 }
 

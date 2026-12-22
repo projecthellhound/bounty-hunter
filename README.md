@@ -21,7 +21,7 @@
 
 **Owned & developed by Project [Hellhound](https://hellhound.triopsecurity.com)**
 
-[📋 What's New](#whats-new) • [🏗️ Architecture](#architecture) • [🚀 Installation](#installation) • [🛠️ Features](#features) • [🤖 Models](#model-setup) • [⌨️ Commands](#commands) • [🤝 Contribute](#contributing)
+[📋 What's New](#whats-new) • [🏗️ Architecture](#architecture) • [🚀 Installation](#installation) • [🛠️ Features](#features) • [🤖 Models](#model-setup) • [📝 Reports](#findings-and-reports) • [⌨️ Commands](#commands) • [🤝 Contribute](#contributing)
 
 ---
 
@@ -38,6 +38,8 @@
 
 | | In this build |
 | --- | --- |
+| **[Single-finding reports](#findings-and-reports)** | Keep screenshots and notes together, then write a report that leaves out other findings and chat. |
+| **Named sessions and programs** | Group targets by program and switch between several saved conversations per target. |
 | **One-command install** | Set up Beast on Linux, macOS or WSL2 in a private Python environment. |
 | **Scope preview** | Review allowed hosts and exclusions before saving a change. Reopening a workspace keeps its rules. |
 | **Findings notebook** | Press **Ctrl+F** to browse findings by severity. Export your evidence separately from the AI’s assessment. |
@@ -255,20 +257,80 @@ blocked by the gate even if asked for.
 
 ## Findings and reports
 
-Try this example in the `example.test` workspace. These commands only update local records.
+**Turn one finding into a report without sharing the rest of your workspace.** These commands
+work locally in the terminal. They don't call a model, run a tool against a host or submit anything.
+
+### Organize targets by program
+
+```text
+/target example.test
+/program set demo
+/target accounts.example.test
+/program set demo
+/program show demo
+/target example.test
+```
+
+Each target has one optional program label. Use `/program list` to see all targets with finding
+counts, `/program set <name>` to move the current target or `/program clear` to ungroup it.
+**Scope, evidence and conversations stay separate for every target.** A program label grants no permissions.
+
+### Keep several conversations
+
+After a chat, save the context before starting another line of research.
+
+```text
+/sessions save morning
+/sessions new
+/sessions list
+/sessions resume morning
+```
+
+Each save replaces only that name's snapshot of up to 24 recent messages. Leave off the name
+to use the original default snapshot. Starting fresh or resuming replaces the active model context,
+so save any work you want to revisit first. Visible scrollback stays on screen.
+Program and session names are case-insensitive. Use 1–40 letters or digits, with hyphens and
+underscores allowed after the first character.
+
+### Document a finding
+
+Use the number Beast returns when you add a finding. This example assumes the first entry.
 
 ```text
 /findings add low "Account settings show an outdated email address"
-/findings evidence 1 "Screenshot from the test account, 10:30 UTC"
-/findings status 1 reported
-/findings
-/export md
+/findings set 1 summary "The settings page shows the old address after a profile update."
+/findings set 1 steps "Change the test account email, save, then reopen Settings."
+/findings set 1 expected "Settings shows the new address."
+/findings set 1 actual "Settings still shows the previous address."
+/findings set 1 impact "The account owner cannot tell which address is active."
+/findings set 1 fix "Refresh the displayed profile after saving."
+/findings evidence 1 "Observed in the test account at 10:30 UTC."
 ```
 
-Use the number returned by `/findings add`. Choose `info`, `low`, `medium`, `high` or `critical`.
-New entries start as `draft`. You can mark them `reported`, `resolved` or `dismissed` and return
-them to `draft`. Status changes never submit a report. Evidence entries are text notes.
-Press **Ctrl+F** to browse the current target’s findings and expand a card to review its evidence.
+Press **Ctrl+F** to expand the finding and review the notes. Repeat `set` to edit a field.
+Severity can be `info`, `low`, `medium`, `high` or `critical`. Track progress with
+`/findings status 1 reported`. Other statuses are `draft`, `resolved` and `dismissed`.
+
+### Attach evidence and write a report
+
+If you have a file, replace the example path with your own. Attachments are optional.
+
+```text
+/findings attach 1 "screenshots/account settings.png"
+/report 1
+/report 1 html review.html
+```
+
+- **Attachments** are private local copies of PNG, JPG, JPEG, PDF, TXT, JSON or LOG files
+  up to 10 MiB each. Beast copies them as supplied, without redaction or encryption.
+  Find the stored filename in **Ctrl+F** under the finding. Copies live in
+  `~/.beast-community/targets/<target>/` or the equivalent folder under `BEAST_HOME`.
+- **`/report 1`** writes `example.test.finding-1.md` for this example. Choose `md`, `html`,
+  `json` or `text` and optionally provide a new filename. Reports include evidence notes,
+  filenames, byte counts and SHA-256 hashes. File contents, other findings and chat are excluded.
+- **`/export md`** writes a broader workspace snapshot with all findings, saved observations
+  and the latest AI answer. Review both kinds of output before sharing. Existing files are preserved.
+
 
 ## Commands
 
@@ -279,12 +341,14 @@ Type `/` or press **Ctrl+P** for commands. Use `/help` for the full list.
 | `/targets`, `/status`, `/config` | List local workspaces or inspect the active target, scope and model |
 | `/show` | Summarize saved observations |
 | `/findings` | List your findings, severity and status for this target |
-| `/sessions save`, `/sessions resume` | Replace or restore one snapshot of up to 24 recent messages per target |
+| `/sessions` | List saved chats, start fresh with `new`, or `save` and `resume` by name |
+| `/program` | List, group and filter targets without changing scope |
+| `/report <number> [format] [path]` | Write an individual finding report |
 | `/export json`, `/export text`, `/export md`, `/export html` | Save a report. Append a new path to choose the filename. Existing files are preserved. |
 | `/scope import file.json` | Preview rules from a Community JSON export or an object with `in_scope`, `out_scope` and `disallowed` arrays |
 | `/usage` | Estimate process-wide token counts. Append input and output USD rates per million tokens for a rough cost at those rates. |
 | `/privacy` | Review where data is stored and shared |
-| `/delete` | Show the confirmation required to remove the current target state and chat. Separate exports and backups remain. |
+| `/delete` | Show the confirmation required to remove the current target state, attachment copies and all saved chats. Separate exports and backups remain. |
 
 ### Privacy
 
@@ -308,7 +372,7 @@ I built Beast so other bug hunters could use it for free, see how it works and m
 
 What would make your next hunt easier? [Join our Discord](https://discord.gg/f67Mzsp5a),
 [open an issue](https://github.com/projecthellhound/bounty-hunter/issues) or send a pull request.
-We welcome everything from a clearer error message to a whole new interface.
+The official Community app stays terminal-only. Contributions are welcome, including independently built interfaces and features that go beyond Enterprise.
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). Run
 `python -m pip install pytest` and `python -m pytest -q` to exercise the offline suites.
@@ -334,11 +398,11 @@ contributions that match or surpass Enterprise. This is what each edition ships 
 | Reconnaissance and attack surface mapping | ✅ | ✅ |
 | Saved targets and conversations | ✅ | ✅ |
 | Findings and evidence tracking | ✅ Researcher-entered | ✅ Evidence-backed reports |
-| Markdown, JSON and HTML reports | ✅ Local snapshots | ✅ Finding reports with verification evidence |
+| Markdown, JSON and HTML reports | ✅ Individual drafts and workspace snapshots | ✅ Finding reports with verification evidence |
 | Docker installation | ✅ Minimal console image | ✅ |
 | Desktop GUI and browser interface | ❌ | ✅ |
 | Headless command-line automation | ❌ | ✅ |
-| Program workspaces across multiple targets | ❌ | ✅ |
+| Program organization | ✅ Group and filter independent targets | ✅ Multi-target workspaces |
 | Cross-target learning | ❌ | ✅ |
 | Automated exploitation and verification | ❌ | ✅ |
 | Linux, macOS and WSL2 installer | ✅ `install.sh` | ✅ |

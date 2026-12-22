@@ -571,6 +571,12 @@ class FindingCard(Collapsible):
             body_lines.append(f"[#848b97]Target:[/] [#9aa0ac]{_rich_escape(tgt)}[/]")
         if note:
             body_lines.append(f"\n{_rich_escape(note)}")
+        from hellhound.core.local import REPORT_FIELDS
+        for field in REPORT_FIELDS:
+            if finding.get(field):
+                body_lines.append(f"{field.title()} · {_rich_escape(str(finding[field]))}")
+        for file in finding.get("attachments", []):
+            body_lines.append(_rich_escape(f"{file['name']} · {file['bytes']} bytes · {file['file']}"))
         if isinstance(evidence, list) and evidence:
             body_lines.append("\n[#848b97]Evidence:[/]")
             for e in evidence:

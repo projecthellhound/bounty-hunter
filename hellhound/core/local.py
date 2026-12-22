@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 from html import escape
 from importlib import metadata
 import json
+import hashlib
+import uuid
 from pathlib import Path
 import re
 import sys
@@ -163,26 +165,73 @@ def _workspace(ctx):
     return Path(get_target_path(ctx["target"])).parent
 
 
+def _label(name):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}", name):
+        raise ValueError("Use 1–40 letters, digits, underscores or hyphens, starting with a letter or digit.")
+    return name.lower()
+
+
+def program(args, ctx, emit):
+    """One optional label per target. Never merge target scope or history."""
+    if not args or args == ["list"] or (len(args) == 2 and args[0] == "show"):
+        selected = _label(args[1]) if len(args) == 2 else None
+        rows = []
+        for name in list_targets():
+            try:
+                t = create_or_load_target(name)
+            except (ValueError, OSError):
+                rows.append(f"Unreadable workspace · {name}")
+                continue
+            if selected is None or t.program == selected:
+                rows.append(f"{t.program or '(ungrouped)'} · {name} · {len(t.findings)} findings")
+        return {"response": "\n\n".join(sorted(rows)) or "No matching targets. Use /program set <name>."}
+    _workspace(ctx)
+    if args == ["clear"]:
+        label = ""
+    elif len(args) == 2 and args[0] == "set":
+        label = _label(args[1])
+    else:
+        raise ValueError("Use /program list, show <name>, set <name> or clear.")
+    t = create_or_load_target(ctx["target"])
+    t.program = label
+    save_target(t)
+    return {"response": f"{t.name} · {label or 'ungrouped'} · Scope unchanged.", "reload": True}
+
+
+def _session_files(folder):
+    for path in sorted(folder.glob("session*.json")):
+        if path.name == "session.json":
+            yield "default", path
+        elif re.fullmatch(r"session-[a-z0-9][a-z0-9_-]{0,39}\.json", path.name):
+            yield path.stem[8:], path
+
+
 def sessions(args, ctx, emit):
-    path = _workspace(ctx) / "session.json"
+    folder = _workspace(ctx)
+    if not args or args == ["list"]:
+        rows = []
+        for name, path in _session_files(folder):
+            if not path.is_symlink() and path.is_file():
+                date = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
+                rows.append(f"{name} · {date}")
+        return {"response": "\n\n".join(rows) or "No saved chat. Use /sessions save [name]."}
+    if args == ["new"]:
+        return {"response": "Started fresh context. Saved chats are unchanged.", "history": []}
+    if len(args) > 2 or args[0] not in ("save", "resume"):
+        raise ValueError("Use /sessions list, new, save [name] or resume [name].")
+    name = _label(args[1]) if len(args) == 2 else "default"
+    path = folder / ("session.json" if name == "default" else f"session-{name}.json")
     if path.is_symlink():
         raise ValueError("Refusing symlinked conversation file")
-    if not args:
-        if not path.is_file():
-            return {
-                "response": "No saved chat for this target. Use /sessions save to store recent messages."
-            }
-        date = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
-        return {"response": f"Chat saved {date}. Use /sessions resume to restore context."}
-    if args == ["save"]:
+    if args[0] == "save":
         history = ctx.get("history", [])[-24:]
         if not history or not history[-1].get("content"):
             raise ValueError("No conversation to save.")
         save_json(path, {"target": ctx["target"], "history": _clean(history)})
         return {
-            "response": "Saved the latest conversation for this target. It may contain sensitive text."
+            "response": f"Saved chat {name} for this target. It may contain sensitive text."
         }
-    if args == ["resume"] and path.is_file():
+    if path.is_file():
         data = json.loads(path.read_text(encoding="utf-8"))
         history = data.get("history") if isinstance(data, dict) else None
         if (
@@ -197,10 +246,10 @@ def sessions(args, ctx, emit):
         ):
             raise ValueError("Invalid session file.")
         return {
-            "response": "Restored recent conversation context for this target.",
+            "response": f"Restored chat {name} for this target.",
             "history": history[-24:],
         }
-    return {"response": "Use /sessions save or /sessions resume with an existing saved chat."}
+    return {"response": "Chat not found. Check /sessions list."}
 
 
 def delete(args, ctx, emit):
@@ -208,10 +257,14 @@ def delete(args, ctx, emit):
     name = ctx["target"]
     if args != ["confirm", name]:
         return {
-            "response": f"To delete the active target's local state and saved chat, type /delete confirm {name}. "
+            "response": f"To delete the active target's local state, attachments and all saved chats, type /delete confirm {name}. "
             "Separate exports and backups are retained."
         }
-    (folder / "session.json").unlink(missing_ok=True)
+    for _, path in _session_files(folder):
+        path.unlink(missing_ok=True)
+    for path in folder.glob("attachment-*"):
+        if re.fullmatch(r"attachment-[0-9a-f]{32}\.(png|jpg|jpeg|txt|pdf|json|log)", path.name):
+            path.unlink(missing_ok=True)
     (folder / "task.json").unlink(missing_ok=True)
     ctx.pop("pending", None)
     ctx["target"] = "default"
@@ -223,9 +276,37 @@ def _finding_summary(number, item):
     return f"#{number} · {item.get('severity', 'info')} · {item.get('status', 'draft')} — {title}"
 
 
+REPORT_FIELDS = ("summary", "steps", "expected", "actual", "impact", "fix")
+
+
+def _attach(folder, source):
+    """Store an opaque private copy. Never parse or embed file contents."""
+    path = Path(source).expanduser()
+    suffix = path.suffix.lower()
+    if suffix not in (".png", ".jpg", ".jpeg", ".txt", ".pdf", ".json", ".log"):
+        raise ValueError("Choose a PNG, JPEG, TXT, PDF, JSON or LOG file.")
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Choose a regular file, not a symbolic link.")
+    with path.open("rb") as stream:
+        data = stream.read(10 * 1024 * 1024 + 1)
+    if not data or len(data) > 10 * 1024 * 1024:
+        raise ValueError("Attachments must be nonempty and at most 10 MiB.")
+    dest = folder / f"attachment-{uuid.uuid4().hex}{suffix}"
+    meta = {"name": _clean(path.name), "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+            "file": dest.name}
+    write_private(dest, data, replace=False)
+    return meta
+
+
+def _finding_number(value, entries):
+    if not value.isdecimal() or not 1 <= int(value) <= len(entries):
+        raise ValueError("Unknown finding number. Check /findings.")
+    return int(value)
+
+
 def findings(args, ctx, emit):
     """Researcher-authored records only. Never submit a report or invoke a tool."""
-    _workspace(ctx)
+    folder = _workspace(ctx)
     target = create_or_load_target(ctx["target"])
     entries = target.findings
     if not args or args == ["list"]:
@@ -234,14 +315,15 @@ def findings(args, ctx, emit):
             "response": "\n\n".join(rows) or "No findings yet. Use /findings add <severity> <title>."
         }
     action = args[0].lower()
-    if len(args) < 3 or action not in ("add", "evidence", "status"):
+    if len(args) < 3 or action not in ("add", "evidence", "status", "attach", "set"):
         raise ValueError(
-            "Use /findings add <severity> <title>, evidence <number> <text> or status <number> <status>."
+            "Use /findings add <severity> <title>, evidence <number> <text>, attach <number> <file>, set <number> <field> <text> or status <number> <status>."
         )
     value = _clean(" ".join(args[2:]).strip())
     if not value:
         raise ValueError("Enter a nonempty value.")
     now = datetime.now(timezone.utc).isoformat()
+    attachment = None
     if action == "add":
         severity = args[1].lower()
         if severity not in ("critical", "high", "medium", "low", "info"):
@@ -257,18 +339,30 @@ def findings(args, ctx, emit):
         }
         entries.append(item)
     else:
-        if not args[1].isdecimal() or not 1 <= int(args[1]) <= len(entries):
-            raise ValueError("Unknown finding number. Check /findings.")
-        number = int(args[1])
+        number = _finding_number(args[1], entries)
         item = entries[number - 1]
-        if action == "evidence":
+        if action == "set":
+            if args[2] not in REPORT_FIELDS or not " ".join(args[3:]).strip():
+                raise ValueError("Choose a field and enter text. Fields are " + ", ".join(REPORT_FIELDS))
+            item[args[2]] = _clean(" ".join(args[3:]).strip())
+        elif action == "attach":
+            if len(args) != 3:
+                raise ValueError("Quote a file path containing spaces.")
+            attachment = _attach(folder, args[2])
+            item.setdefault("attachments", []).append(attachment)
+        elif action == "evidence":
             item.setdefault("raw_evidence", []).append(value)
         else:
             if value not in ("draft", "reported", "resolved", "dismissed"):
                 raise ValueError("Choose draft, reported, resolved or dismissed.")
             item["status"] = value
     item["updated_at"] = now
-    save_target(target)
+    try:
+        save_target(target)
+    except Exception:
+        if attachment:
+            (folder / attachment["file"]).unlink(missing_ok=True)
+        raise
     return {
         "response": f"Saved finding #{number} locally · {item.get('status', 'draft')} · Ctrl+F to review.",
         "reload": True,
@@ -281,10 +375,41 @@ def _finding_report(entries):
         lines = [_finding_summary(number, item)]
         if item.get("note"):
             lines.append(str(item["note"]))
+        for field in REPORT_FIELDS:
+            if item.get(field):
+                lines.append(f"{field.title()} · {item[field]}")
+        for attachment in item.get("attachments", []):
+            lines.append(f"Attachment · {attachment['name']} · {attachment['bytes']} bytes · SHA256 {attachment['sha256']}")
         for note in item.get("raw_evidence") or []:
             lines.append(f"Evidence · {note}")
         rows.append("\n".join(lines))
     return "\n\n".join(rows) or "No findings recorded."
+
+
+def report(args, ctx, emit):
+    """Draft a single finding without other findings, chat or target state."""
+    _workspace(ctx)
+    if not args or len(args) > 3:
+        raise ValueError("Use /report <number> [md|html|text|json] [new-file]")
+    t = create_or_load_target(ctx["target"])
+    number = _finding_number(args[0], t.findings)
+    item = _clean(t.findings[number - 1])
+    fmt = args[1] if len(args) > 1 else "md"
+    if fmt not in ("md", "html", "text", "json"):
+        raise ValueError("Choose md, html, text or json.")
+    ext = "txt" if fmt == "text" else fmt
+    path = Path(args[2] if len(args) == 3 else f"{t.name}.finding-{number}.{ext}").expanduser()
+    sections = [
+        ("Finding", _finding_summary(number, item)),
+        ("Target", t.name),
+        ("Program", t.program or "Ungrouped"),
+    ]
+    sections.extend((field.title(), item.get(field) or "Not provided") for field in REPORT_FIELDS)
+    sections.append(("Evidence", "\n".join(item.get("raw_evidence") or []) or "No notes"))
+    files = [f"{a['name']} · {a['bytes']} bytes · SHA256 {a['sha256']}" for a in item.get("attachments", [])]
+    sections.append(("Attachments (files excluded)", "\n".join(files) or "None"))
+    data = {"program": t.program, "target": t.name, "number": number, "finding": item}
+    return _write_report(path, fmt, data, sections)
 
 
 def export(args, ctx, emit):
@@ -308,6 +433,7 @@ def export(args, ctx, emit):
     data = _clean(
         {
             "target": t.name,
+            "program": t.program,
             "exported_at": datetime.now(timezone.utc).isoformat(),
             "scope": rules["in_scope"],
             "scope_rules": rules,
@@ -316,18 +442,23 @@ def export(args, ctx, emit):
             "analysis": analysis,
         }
     )
+    observations = json.dumps(data["state"], indent=2, ensure_ascii=False)
+    brief = data["analysis"] or "No assistant answer in this conversation."
+    sections = [
+        (t.name, data["exported_at"]),
+        ("Program", t.program or "Ungrouped"),
+        ("Scope", describe(t.scope_rules)),
+        ("Researcher findings", _finding_report(data["findings"])),
+        ("Saved observations", observations),
+        ("Latest AI answer · unverified", brief),
+    ]
+    return _write_report(path, fmt, data, sections)
+
+
+def _write_report(path, fmt, data, sections):
     if fmt == "json":
         content = json.dumps(data, indent=2, ensure_ascii=False)
     else:
-        observations = json.dumps(data["state"], indent=2, ensure_ascii=False)
-        brief = data["analysis"] or "No assistant answer in this conversation."
-        sections = [
-            (t.name, data["exported_at"]),
-            ("Scope", describe(t.scope_rules)),
-            ("Researcher findings", _finding_report(data["findings"])),
-            ("Saved observations", observations),
-            ("Latest AI answer · unverified", brief),
-        ]
         if fmt == "html":
             content = (
                 '<!doctype html><meta charset="utf-8"><title>Beast report</title>'

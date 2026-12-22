@@ -14,3 +14,7 @@ dist/
 *.recon.txt
 *.recon.md
 *.recon.html
+*.finding-*.md
+*.finding-*.html
+*.finding-*.txt
+*.finding-*.json

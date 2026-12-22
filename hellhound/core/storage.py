@@ -9,7 +9,8 @@ import tempfile
 def write_private(path, content, *, replace=True):
     path = Path(path).expanduser()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
+    mode = {"mode": "wb"} if isinstance(content, bytes) else {"mode": "w", "encoding": "utf-8"}
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, **mode) as tmp:
         try:
             tmp.write(content)
             tmp.flush()

@@ -202,6 +202,14 @@ def test_modal_and_target_flow(monkeypatch):
             await submit("/findings add low Example note")
             await submit("/findings add high Second issue")
             await submit("/findings evidence 1 Private text")
+            await submit("/program set demo")
+            assert app._agent.target.program == "demo"
+            await submit("/findings set 1 summary Old address")
+            Path("note.txt").write_text("private attachment")
+            await submit("/findings attach 1 note.txt")
+            await submit("/report 1")
+            assert "Old address" in Path("example.test.finding-1.md").read_text()
+            assert not any("note.txt" in line for line in app._input_history)
             assert not any("Private text" in entry for entry in app._input_history)
             await pilot.press("ctrl+f")
             await pilot.pause()
@@ -213,6 +221,11 @@ def test_modal_and_target_flow(monkeypatch):
             await pilot.pause()
             await submit("First question")
             await submit("/status")
+            await submit("/sessions save first")
+            await submit("/sessions new")
+            assert not app._agent.history
+            await submit("/sessions resume first")
+            assert len(app._agent.history) == 2
             await submit("Follow-up question")
             assert len(app._agent.history) == 4
             await submit("/target example.test")
@@ -282,3 +295,72 @@ def test_researcher_findings_and_reports():
     assert data["findings"][0]["status"] == "reported"
     assert data["findings"][1]["status"] == "draft"
     assert data["analysis"] == ""
+
+
+def test_programs_are_labels_only():
+    ctx = {}
+    assert "Choose /target" in run("/program set team", ctx)
+    run("/target one.test", ctx)
+    run("/scope one.test", ctx)
+    run("/scope confirm", ctx)
+    run("/program set Team", ctx)
+    run("/target two.test", ctx)
+    run("/program set team", ctx)
+    assert not tasks.create_or_load_target("two.test").scope_rules.in_scope
+    assert tasks.create_or_load_target("one.test").scope_rules.in_scope == ["one.test"]
+    listing = run("/program show team", ctx)
+    assert "one.test" in listing and "two.test" in listing
+    run("/program clear", ctx)
+    assert "two.test" not in run("/program show team", ctx)
+    assert "ungrouped" in run("/program list", ctx)
+
+
+def test_named_sessions_isolation_and_cleanup():
+    ctx = {}
+    run("/target one.test", ctx)
+    for name in ("default", "alpha", "beta"):
+        ctx["history"] = [{"role": "user", "content": name}] * 30
+        run("/sessions save " + name, ctx)
+    assert "beta" in run("/sessions list", ctx)
+    assert "failed" in run("/sessions save ../bad", ctx)
+    assert commands.dispatch("/sessions new", ctx)["history"] == []
+    assert commands.dispatch("/sessions resume", ctx)["history"][0]["content"] == "default"
+    restored = commands.dispatch("/sessions resume alpha", ctx)["history"]
+    assert len(restored) == 24 and restored[0]["content"] == "alpha"
+    run("/target two.test", ctx)
+    assert "not found" in run("/sessions resume alpha", ctx)
+    run("/target one.test", ctx)
+    run("/delete confirm one.test", ctx)
+    run("/target one.test", ctx)
+    assert "No saved" in run("/sessions", ctx)
+
+
+def test_private_attachments_and_single_finding_report():
+    ctx = {"history": [{"role": "assistant", "content": "private-chat"}]}
+    run("/target one.test", ctx)
+    run("/program set demo", ctx)
+    run("/findings add low First", ctx)
+    run("/findings add high private-other", ctx)
+    run('/findings set 1 impact "Outdated <script> token=hidden"', ctx)
+    run("/findings evidence 1 visible-note", ctx)
+    source = Path("screen capture.png")
+    source.write_bytes(b"private-file")
+    Path("link.png").symlink_to(source)
+    assert "regular file" in run("/findings attach 1 link.png", ctx)
+    assert "Unknown" in run("/findings attach 3 link.png", ctx)
+    assert "Saved" in run('/findings attach 1 "screen capture.png"', ctx)
+    meta = tasks.create_or_load_target("one.test").findings[0]["attachments"][0]
+    stored = Path(tasks.get_target_path("one.test")).parent / meta["file"]
+    assert stored.read_bytes() == source.read_bytes()
+    assert stored.stat().st_mode & 0o777 == 0o600
+    for fmt in ("json", "html", "md", "text"):
+        path = Path("draft." + fmt)
+        cmd = f"/report 1 {fmt} {path}"
+        assert "Wrote" in run(cmd, ctx)
+        content = path.read_text()
+        assert all(x in content for x in ("demo", "First", "visible-note", "Outdated", meta["sha256"]))
+        assert not any(x in content for x in ("hidden", "private-other", "private-chat", "private-file"))
+        assert "already exists" in run(cmd, ctx)
+    assert "<script>" not in Path("draft.html").read_text()
+    run("/delete confirm one.test", ctx)
+    assert not stored.exists() and source.exists() and path.exists()
